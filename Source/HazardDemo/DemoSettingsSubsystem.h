@@ -1,4 +1,7 @@
-// Hazard Detection Demo: per-world hub for stations, settings and the event log.
+// DemoSettingsSubsystem.h
+// World-level hub for the demo.
+// Step 1: keeps the list of hazard stations.
+// Step 2 adds the detection settings and the event log here.
 
 #pragma once
 
@@ -8,41 +11,23 @@
 
 class UHazardEvidenceComponent;
 
-DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnHazardStationsChanged);
-
-/**
- * The demo's per-world hub.
- * Step 1: keeps the list of stations, which register themselves at BeginPlay.
- * Step 2 adds the threshold settings, presets and mode switches, and the event log.
- */
 UCLASS()
 class HAZARDDEMO_API UDemoSettingsSubsystem : public UWorldSubsystem
 {
-	GENERATED_BODY()
+    GENERATED_BODY()
 
 public:
-	/** The subsystem of the world WorldContextObject lives in, or null outside a game world. */
-	static UDemoSettingsSubsystem* Get(const UObject* WorldContextObject);
+    /** Called by each evidence component at BeginPlay. */
+    void RegisterStation(UHazardEvidenceComponent* Station);
 
-	void RegisterStation(UHazardEvidenceComponent* Station);
-	void UnregisterStation(UHazardEvidenceComponent* Station);
+    /** Called by each evidence component at EndPlay. */
+    void UnregisterStation(UHazardEvidenceComponent* Station);
 
-	/** Every station in the world, sorted by station ID. */
-	UFUNCTION(BlueprintPure, Category = "Hazard|Stations")
-	TArray<UHazardEvidenceComponent*> GetStations() const;
-
-	/** The station with this ID, or null. */
-	UFUNCTION(BlueprintPure, Category = "Hazard|Stations")
-	UHazardEvidenceComponent* FindStation(FName StationId) const;
-
-	/** Fires when a station registers or unregisters. */
-	UPROPERTY(BlueprintAssignable, Category = "Hazard|Stations")
-	FOnHazardStationsChanged OnStationsChanged;
-
-protected:
-	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
+    /** Every station currently in play. */
+    UFUNCTION(BlueprintCallable, Category = "Hazard Demo")
+    TArray<UHazardEvidenceComponent*> GetStations() const;
 
 private:
-	UPROPERTY(Transient)
-	TArray<TObjectPtr<UHazardEvidenceComponent>> Stations;
+    UPROPERTY()
+    TArray<TObjectPtr<UHazardEvidenceComponent>> Stations;
 };

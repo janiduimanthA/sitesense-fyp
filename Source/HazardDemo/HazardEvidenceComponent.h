@@ -1,4 +1,6 @@
-// Hazard Detection Demo: the evidence box of a hazard station.
+// HazardEvidenceComponent.h
+// The evidence box of one hazard station: a box you size around the hazardous feature,
+// plus the station's ground truth and its sample points.
 
 #pragma once
 
@@ -7,126 +9,87 @@
 #include "HazardDemoTypes.h"
 #include "HazardEvidenceComponent.generated.h"
 
-class UPrimitiveComponent;
-class UHazardEvidenceComponent;
-
-DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnHazardVariantChanged, UHazardEvidenceComponent*, Station);
-
-/**
- * The evidence box of a hazard station: a measuring volume (no collision) sized to the hazardous
- * feature, not the whole object. Every observation measure is computed from it.
- *
- * It also carries the station's ID, variant and true answers, and switches the station's two
- * visual versions. The versions are found by component tag on the owning actor:
- *   HazardVisual  shown when the variant is Hazardous
- *   SafeVisual    shown when the variant is Safe
- * The hidden version is made invisible and has its collision switched off, so it never blocks sight.
- *
- * Sample points: the centre, the 6 face centres and the 8 corners pulled towards the centre (15).
- * Child scene components tagged EvidencePoint replace them, for irregular features.
- */
-UCLASS(ClassGroup = (Hazard), meta = (BlueprintSpawnableComponent), DisplayName = "Hazard Evidence",
-	HideCategories = (Collision, Physics, Navigation, HLOD, Mobile, Cooking, VirtualTexture, TextureStreaming, LOD))
+UCLASS(ClassGroup = (HazardDemo), meta = (BlueprintSpawnableComponent))
 class HAZARDDEMO_API UHazardEvidenceComponent : public UBoxComponent
 {
-	GENERATED_BODY()
+    GENERATED_BODY()
 
 public:
-	UHazardEvidenceComponent();
+    UHazardEvidenceComponent();
 
-	static const FName HazardVisualTag;
-	static const FName SafeVisualTag;
-	static const FName EvidencePointTag;
+    /** Short label used in every log line and on screen, e.g. "A". */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard")
+    FName StationId = TEXT("A");
 
-	/** Short ID used in panels and logs, e.g. "A". */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard Station")
-	FName StationId = TEXT("A");
+    /** Which version this station shows. Change it in the Details panel or with SetVariant. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard")
+    EHazardVariant Variant = EHazardVariant::Hazardous;
 
-	/** Which version the station shows. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard Station")
-	EHazardVariant Variant = EHazardVariant::Hazardous;
+    /** Ground truth used later by the evaluator. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard")
+    EHazardType TrueType = EHazardType::FallingObject;
 
-	/** The hazard type a correct report names. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard Station")
-	EHazardType TrueType = EHazardType::MovingMachinery;
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard")
+    EHazardConsequence TrueConsequence = EHazardConsequence::HeadStrike;
 
-	/** The consequence a correct report names. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard Station")
-	EHazardConsequence TrueConsequence = EHazardConsequence::CutOrAmputation;
+    /** Per-station range limit in cm. 0 or less means "use the global setting" (added in step 2). */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard|Limits", meta = (Units = "cm"))
+    float MaxDistanceOverride = 0.f;
 
-	/** Per-station range limit in cm. 0 uses the global d_max from the settings. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard Station", meta = (ClampMin = "0", Units = "cm"))
-	float MaxDistanceOverride = 0.f;
+    /** How far the 8 corner points are pulled towards the centre: 0 = on the corner, 0.9 = almost at the centre. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard|Sample points", meta = (ClampMin = "0", ClampMax = "0.9"))
+    float CornerInset = 0.2f;
 
-	/** How far the 8 corner sample points are pulled towards the centre: 0 on the corners, 1 at the centre. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard Station|Sampling", meta = (ClampMin = "0", ClampMax = "1"))
-	float CornerPull = 0.2f;
+    /** Component tag on the scene component that groups the hazardous version's meshes. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard|Visuals")
+    FName HazardVisualTag = TEXT("HazardVisual");
 
-	/** Slack for "the first hit lies inside the evidence box". The face-centre points sit exactly on the box surface. */
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard Station|Sampling", meta = (ClampMin = "0", Units = "cm"))
-	float InsideTolerance = 2.f;
+    /** Component tag on the scene component that groups the safe version's meshes. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "Hazard|Visuals")
+    FName SafeVisualTag = TEXT("SafeVisual");
 
-	/** Fires when SetVariant or FlipVariant changes the variant. */
-	UPROPERTY(BlueprintAssignable, Category = "Hazard Station")
-	FOnHazardVariantChanged OnVariantChanged;
+    /**
+     * Shows the version that matches Variant and hides the other.
+     * Also switches the hidden version's collision off: hidden meshes still block traces otherwise.
+     * Call it from the station Blueprint's Construction Script so the editor updates live.
+     */
+    UFUNCTION(BlueprintCallable, Category = "Hazard")
+    void ApplyVariant();
 
-	// --- Variant ---
+    UFUNCTION(BlueprintCallable, Category = "Hazard")
+    void SetVariant(EHazardVariant NewVariant);
 
-	/** Shows the version that matches Variant and hides the other. Call it from the station's Construction Script. */
-	UFUNCTION(BlueprintCallable, Category = "Hazard Station")
-	void ApplyVariant();
+    /**
+     * World-space sample points. If any child scene components carry the tag "EvidencePoint",
+     * their locations are used. Otherwise 15 points are generated: the centre, the 6 face centres
+     * and the 8 corners pulled in by CornerInset.
+     */
+    UFUNCTION(BlueprintCallable, Category = "Hazard")
+    void GetSamplePoints(TArray<FVector>& OutPoints) const;
 
-	UFUNCTION(BlueprintCallable, Category = "Hazard Station")
-	void SetVariant(EHazardVariant NewVariant);
+    /** The 8 box corners in world space, for projecting the box to the screen. */
+    UFUNCTION(BlueprintCallable, Category = "Hazard")
+    void GetCorners(TArray<FVector>& OutCorners) const;
 
-	UFUNCTION(BlueprintCallable, Category = "Hazard Station")
-	void FlipVariant();
+    /** Half the box diagonal in cm: the radius r used for apparent size. */
+    UFUNCTION(BlueprintPure, Category = "Hazard")
+    float GetBoundingRadius() const;
 
-	UFUNCTION(BlueprintPure, Category = "Hazard Station")
-	bool IsHazardous() const { return Variant == EHazardVariant::Hazardous; }
+    /** Closest point on or inside the box to a world location; used for distance. */
+    UFUNCTION(BlueprintPure, Category = "Hazard")
+    FVector GetClosestPointOnBox(const FVector& WorldLocation) const;
 
-	// --- Geometry: world space, cm ---
+    /** True if a world location lies inside the box, allowing ToleranceCm of slack on each side. */
+    UFUNCTION(BlueprintPure, Category = "Hazard")
+    bool IsInsideBox(const FVector& WorldLocation, float ToleranceCm = 2.f) const;
 
-	UFUNCTION(BlueprintPure, Category = "Hazard Station|Geometry")
-	FVector GetBoxCentre() const;
-
-	/** Half the box diagonal: the r in alpha = 2 atan(r / d). */
-	UFUNCTION(BlueprintPure, Category = "Hazard Station|Geometry")
-	float GetHalfDiagonal() const;
-
-	/** The 8 box corners. */
-	UFUNCTION(BlueprintPure, Category = "Hazard Station|Geometry")
-	TArray<FVector> GetCorners() const;
-
-	/** The sample points: the hand-placed EvidencePoint children if there are any, otherwise the 15 generated points. */
-	UFUNCTION(BlueprintPure, Category = "Hazard Station|Geometry")
-	TArray<FVector> GetSamplePoints() const;
-
-	UFUNCTION(BlueprintPure, Category = "Hazard Station|Geometry")
-	bool HasCustomSamplePoints() const;
-
-	UFUNCTION(BlueprintPure, Category = "Hazard Station|Geometry")
-	FVector GetClosestPoint(const FVector& WorldPoint) const;
-
-	/** Distance from WorldPoint to the closest point on the box; 0 inside it. */
-	UFUNCTION(BlueprintPure, Category = "Hazard Station|Geometry")
-	float GetDistanceTo(const FVector& WorldPoint) const;
-
-	/** True when WorldPoint lies inside the box grown by Tolerance cm on every side. */
-	UFUNCTION(BlueprintPure, Category = "Hazard Station|Geometry")
-	bool IsInsideBox(const FVector& WorldPoint, float Tolerance = 0.f) const;
+    /**
+     * Re-applies the variant once the editor has restored this placed instance's own values.
+     * Those arrive after the Construction Script has run, so the script alone sees the Blueprint default.
+     */
+    virtual void PostApplyToComponent() override;
 
 protected:
-	virtual void BeginPlay() override;
-	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
-#if WITH_EDITOR
-	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
-#endif
-
-private:
-	void SetVersionActive(USceneComponent* VersionRoot, bool bActive);
-	void GetCustomSamplePoints(TArray<FVector>& OutPoints) const;
-
-	/** Collision setting of each primitive this component switched off, restored when its version is shown again. */
-	TMap<TWeakObjectPtr<UPrimitiveComponent>, TEnumAsByte<ECollisionEnabled::Type>> SavedCollision;
+    virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 };

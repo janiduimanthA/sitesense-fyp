@@ -1,274 +1,213 @@
-// Hazard Detection Demo: the evidence box of a hazard station.
+// HazardEvidenceComponent.cpp
 
 #include "HazardEvidenceComponent.h"
 #include "DemoSettingsSubsystem.h"
 #include "Engine/CollisionProfile.h"
+#include "Engine/World.h"
 #include "GameFramework/Actor.h"
-
-const FName UHazardEvidenceComponent::HazardVisualTag(TEXT("HazardVisual"));
-const FName UHazardEvidenceComponent::SafeVisualTag(TEXT("SafeVisual"));
-const FName UHazardEvidenceComponent::EvidencePointTag(TEXT("EvidencePoint"));
 
 UHazardEvidenceComponent::UHazardEvidenceComponent()
 {
-	PrimaryComponentTick.bCanEverTick = false;
+    PrimaryComponentTick.bCanEverTick = false;
 
-	// Covers a 60 cm edge strip. Size it to the feature with Box Extent and keep the scale at 1.
-	InitBoxExtent(FVector(12.5f, 30.f, 12.5f));
+    // A measuring volume only: it never blocks, overlaps or gets hit by traces.
+    SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
+    SetGenerateOverlapEvents(false);
+    SetCanEverAffectNavigation(false);
 
-	// A measuring volume, not a blocker.
-	SetCollisionProfileName(UCollisionProfile::NoCollision_ProfileName);
-	SetGenerateOverlapEvents(false);
-	SetCanEverAffectNavigation(false);
-
-	// The outline shows in the editor only; later steps draw their own in-game outline.
-	bHiddenInGame = true;
-	ShapeColor = FColor(255, 160, 0);
-	LineThickness = 1.5f;
+    // Default size: a strip along a 60 cm edge, 25 cm deep and 25 cm tall.
+    InitBoxExtent(FVector(12.5f, 30.f, 12.5f));
+    ShapeColor = FColor(255, 170, 0);
 }
 
 void UHazardEvidenceComponent::BeginPlay()
 {
-	Super::BeginPlay();
+    Super::BeginPlay();
 
-	ApplyVariant();
+    ApplyVariant();
 
-	if (UDemoSettingsSubsystem* Settings = UDemoSettingsSubsystem::Get(this))
-	{
-		Settings->RegisterStation(this);
-	}
+    if (UWorld* World = GetWorld())
+    {
+        if (UDemoSettingsSubsystem* Demo = World->GetSubsystem<UDemoSettingsSubsystem>())
+        {
+            Demo->RegisterStation(this);
+        }
+    }
 }
 
 void UHazardEvidenceComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
-	if (UDemoSettingsSubsystem* Settings = UDemoSettingsSubsystem::Get(this))
-	{
-		Settings->UnregisterStation(this);
-	}
+    if (UWorld* World = GetWorld())
+    {
+        if (UDemoSettingsSubsystem* Demo = World->GetSubsystem<UDemoSettingsSubsystem>())
+        {
+            Demo->UnregisterStation(this);
+        }
+    }
 
-	Super::EndPlay(EndPlayReason);
+    Super::EndPlay(EndPlayReason);
 }
-
-#if WITH_EDITOR
-void UHazardEvidenceComponent::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-
-	if (PropertyChangedEvent.GetMemberPropertyName() == GET_MEMBER_NAME_CHECKED(UHazardEvidenceComponent, Variant))
-	{
-		ApplyVariant();
-	}
-}
-#endif
-
-// --- Variant ---
 
 void UHazardEvidenceComponent::ApplyVariant()
 {
-	AActor* Owner = GetOwner();
-	if (!Owner)
-	{
-		return;
-	}
+    AActor* Owner = GetOwner();
+    if (!Owner)
+    {
+        return;
+    }
 
-	const bool bHazardous = IsHazardous();
+    TArray<USceneComponent*> Components;
+    Owner->GetComponents<USceneComponent>(Components);
 
-	TInlineComponentArray<USceneComponent*> Components(Owner);
-	for (USceneComponent* Component : Components)
-	{
-		if (Component->ComponentHasTag(HazardVisualTag))
-		{
-			SetVersionActive(Component, bHazardous);
-		}
-		else if (Component->ComponentHasTag(SafeVisualTag))
-		{
-			SetVersionActive(Component, !bHazardous);
-		}
-	}
+    for (USceneComponent* Group : Components)
+    {
+        const bool bHazardGroup = Group->ComponentHasTag(HazardVisualTag);
+        const bool bSafeGroup = Group->ComponentHasTag(SafeVisualTag);
+        if (!bHazardGroup && !bSafeGroup)
+        {
+            continue;
+        }
+
+        const bool bShow = bHazardGroup
+            ? (Variant == EHazardVariant::Hazardous)
+            : (Variant == EHazardVariant::Safe);
+
+        Group->SetVisibility(bShow, /*bPropagateToChildren=*/ true);
+
+        // Hidden meshes still collide, so switch collision off on the hidden version and everything under it.
+        TArray<USceneComponent*> Subtree;
+        Group->GetChildrenComponents(/*bIncludeAllDescendants=*/ true, Subtree);
+        Subtree.Add(Group);
+
+        for (USceneComponent* Child : Subtree)
+        {
+            if (UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Child))
+            {
+                Primitive->SetCollisionEnabled(bShow ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+            }
+        }
+    }
+}
+
+void UHazardEvidenceComponent::PostApplyToComponent()
+{
+    Super::PostApplyToComponent();
+
+    // When the editor re-runs the Construction Script, values set on this placed instance (Variant included)
+    // are copied back only after the script has run, so the script's ApplyVariant used the Blueprint default.
+    // Apply again now that the instance's own Variant is in place.
+    ApplyVariant();
 }
 
 void UHazardEvidenceComponent::SetVariant(EHazardVariant NewVariant)
 {
-	const bool bChanged = Variant != NewVariant;
-	Variant = NewVariant;
-	ApplyVariant();
-
-	if (bChanged)
-	{
-		OnVariantChanged.Broadcast(this);
-	}
+    Variant = NewVariant;
+    ApplyVariant();
 }
 
-void UHazardEvidenceComponent::FlipVariant()
+void UHazardEvidenceComponent::GetSamplePoints(TArray<FVector>& OutPoints) const
 {
-	SetVariant(IsHazardous() ? EHazardVariant::Safe : EHazardVariant::Hazardous);
+    OutPoints.Reset();
+
+    // Manual points win: any child scene component tagged EvidencePoint.
+    TArray<USceneComponent*> Children;
+    GetChildrenComponents(/*bIncludeAllDescendants=*/ true, Children);
+    for (const USceneComponent* Child : Children)
+    {
+        if (Child && Child->ComponentHasTag(TEXT("EvidencePoint")))
+        {
+            OutPoints.Add(Child->GetComponentLocation());
+        }
+    }
+    if (OutPoints.Num() > 0)
+    {
+        return;
+    }
+
+    // Generated points, built in the box's local (unscaled) space, then transformed to world.
+    const FTransform& T = GetComponentTransform();
+    const FVector E = GetUnscaledBoxExtent();
+    const double K = 1.0 - CornerInset;
+
+    OutPoints.Reserve(15);
+
+    // Centre
+    OutPoints.Add(T.TransformPosition(FVector::ZeroVector));
+
+    // 6 face centres
+    OutPoints.Add(T.TransformPosition(FVector( E.X, 0.0, 0.0)));
+    OutPoints.Add(T.TransformPosition(FVector(-E.X, 0.0, 0.0)));
+    OutPoints.Add(T.TransformPosition(FVector(0.0,  E.Y, 0.0)));
+    OutPoints.Add(T.TransformPosition(FVector(0.0, -E.Y, 0.0)));
+    OutPoints.Add(T.TransformPosition(FVector(0.0, 0.0,  E.Z)));
+    OutPoints.Add(T.TransformPosition(FVector(0.0, 0.0, -E.Z)));
+
+    // 8 corners, pulled towards the centre
+    for (int32 SX = -1; SX <= 1; SX += 2)
+    {
+        for (int32 SY = -1; SY <= 1; SY += 2)
+        {
+            for (int32 SZ = -1; SZ <= 1; SZ += 2)
+            {
+                OutPoints.Add(T.TransformPosition(FVector(SX * E.X * K, SY * E.Y * K, SZ * E.Z * K)));
+            }
+        }
+    }
 }
 
-void UHazardEvidenceComponent::SetVersionActive(USceneComponent* VersionRoot, bool bActive)
+void UHazardEvidenceComponent::GetCorners(TArray<FVector>& OutCorners) const
 {
-	VersionRoot->SetVisibility(bActive, /*bPropagateToChildren=*/ true);
+    OutCorners.Reset(8);
 
-	TArray<USceneComponent*> Parts;
-	VersionRoot->GetChildrenComponents(/*bIncludeAllDescendants=*/ true, Parts);
-	Parts.Add(VersionRoot);
+    const FTransform& T = GetComponentTransform();
+    const FVector E = GetUnscaledBoxExtent();
 
-	for (USceneComponent* Part : Parts)
-	{
-		UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Part);
-		if (!Primitive || Primitive == this)
-		{
-			continue;
-		}
-
-		const ECollisionEnabled::Type Current = Primitive->GetCollisionEnabled();
-
-		if (!bActive)
-		{
-			if (Current != ECollisionEnabled::NoCollision)
-			{
-				SavedCollision.Add(Primitive, Current);
-				Primitive->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-			}
-			continue;
-		}
-
-		// Showing: restore what this component switched off. A version that was already hidden when the
-		// level was loaded or copied for Play In Editor has no saved value, so fall back to the authored
-		// setting on the Blueprint's component template.
-		if (const TEnumAsByte<ECollisionEnabled::Type>* Saved = SavedCollision.Find(Primitive))
-		{
-			Primitive->SetCollisionEnabled(*Saved);
-			SavedCollision.Remove(Primitive);
-		}
-		else if (Current == ECollisionEnabled::NoCollision)
-		{
-			if (const UPrimitiveComponent* Template = Cast<UPrimitiveComponent>(Primitive->GetArchetype()))
-			{
-				Primitive->SetCollisionEnabled(Template->GetCollisionEnabled());
-			}
-		}
-	}
+    for (int32 SX = -1; SX <= 1; SX += 2)
+    {
+        for (int32 SY = -1; SY <= 1; SY += 2)
+        {
+            for (int32 SZ = -1; SZ <= 1; SZ += 2)
+            {
+                OutCorners.Add(T.TransformPosition(FVector(SX * E.X, SY * E.Y, SZ * E.Z)));
+            }
+        }
+    }
 }
 
-// --- Geometry ---
-
-FVector UHazardEvidenceComponent::GetBoxCentre() const
+float UHazardEvidenceComponent::GetBoundingRadius() const
 {
-	return GetComponentLocation();
+    return static_cast<float>(GetScaledBoxExtent().Size());
 }
 
-float UHazardEvidenceComponent::GetHalfDiagonal() const
+FVector UHazardEvidenceComponent::GetClosestPointOnBox(const FVector& WorldLocation) const
 {
-	return GetScaledBoxExtent().GetAbs().Size();
+    // Clamp in local space, where the box is axis-aligned, then transform back.
+    const FTransform& T = GetComponentTransform();
+    const FVector Local = T.InverseTransformPosition(WorldLocation);
+    const FVector E = GetUnscaledBoxExtent();
+
+    const FVector Clamped(
+        FMath::Clamp(Local.X, -E.X, E.X),
+        FMath::Clamp(Local.Y, -E.Y, E.Y),
+        FMath::Clamp(Local.Z, -E.Z, E.Z));
+
+    return T.TransformPosition(Clamped);
 }
 
-TArray<FVector> UHazardEvidenceComponent::GetCorners() const
+bool UHazardEvidenceComponent::IsInsideBox(const FVector& WorldLocation, float ToleranceCm) const
 {
-	const FTransform& Transform = GetComponentTransform();
-	const FVector Extent = GetUnscaledBoxExtent();
+    const FTransform& T = GetComponentTransform();
+    const FVector Local = T.InverseTransformPosition(WorldLocation);
+    const FVector E = GetUnscaledBoxExtent();
 
-	TArray<FVector> Corners;
-	Corners.Reserve(8);
-	for (int32 Index = 0; Index < 8; ++Index)
-	{
-		const FVector Local(
-			(Index & 1) ? Extent.X : -Extent.X,
-			(Index & 2) ? Extent.Y : -Extent.Y,
-			(Index & 4) ? Extent.Z : -Extent.Z);
-		Corners.Add(Transform.TransformPosition(Local));
-	}
-	return Corners;
-}
+    // Convert the world-space tolerance into local units on each axis.
+    const FVector S = T.GetScale3D().GetAbs();
+    const double MinScale = static_cast<double>(UE_KINDA_SMALL_NUMBER);
+    const double TolX = ToleranceCm / FMath::Max(S.X, MinScale);
+    const double TolY = ToleranceCm / FMath::Max(S.Y, MinScale);
+    const double TolZ = ToleranceCm / FMath::Max(S.Z, MinScale);
 
-void UHazardEvidenceComponent::GetCustomSamplePoints(TArray<FVector>& OutPoints) const
-{
-	TArray<USceneComponent*> Children;
-	GetChildrenComponents(/*bIncludeAllDescendants=*/ true, Children);
-	for (const USceneComponent* Child : Children)
-	{
-		if (Child && Child->ComponentHasTag(EvidencePointTag))
-		{
-			OutPoints.Add(Child->GetComponentLocation());
-		}
-	}
-}
-
-bool UHazardEvidenceComponent::HasCustomSamplePoints() const
-{
-	TArray<FVector> Custom;
-	GetCustomSamplePoints(Custom);
-	return Custom.Num() > 0;
-}
-
-TArray<FVector> UHazardEvidenceComponent::GetSamplePoints() const
-{
-	TArray<FVector> Points;
-
-	// Hand-placed points replace the generated ones.
-	GetCustomSamplePoints(Points);
-	if (Points.Num() > 0)
-	{
-		return Points;
-	}
-
-	// Built from the current extent each call, so resizing the box (even while playing) is always reflected.
-	const FTransform& Transform = GetComponentTransform();
-	const FVector E = GetUnscaledBoxExtent();
-	const float Keep = 1.f - FMath::Clamp(CornerPull, 0.f, 1.f);
-
-	Points.Reserve(15);
-
-	// Centre.
-	Points.Add(Transform.TransformPosition(FVector::ZeroVector));
-
-	// 6 face centres.
-	Points.Add(Transform.TransformPosition(FVector( E.X, 0.f, 0.f)));
-	Points.Add(Transform.TransformPosition(FVector(-E.X, 0.f, 0.f)));
-	Points.Add(Transform.TransformPosition(FVector(0.f,  E.Y, 0.f)));
-	Points.Add(Transform.TransformPosition(FVector(0.f, -E.Y, 0.f)));
-	Points.Add(Transform.TransformPosition(FVector(0.f, 0.f,  E.Z)));
-	Points.Add(Transform.TransformPosition(FVector(0.f, 0.f, -E.Z)));
-
-	// 8 corners, pulled towards the centre.
-	for (int32 Index = 0; Index < 8; ++Index)
-	{
-		const FVector Corner(
-			(Index & 1) ? E.X : -E.X,
-			(Index & 2) ? E.Y : -E.Y,
-			(Index & 4) ? E.Z : -E.Z);
-		Points.Add(Transform.TransformPosition(Corner * Keep));
-	}
-
-	return Points;
-}
-
-FVector UHazardEvidenceComponent::GetClosestPoint(const FVector& WorldPoint) const
-{
-	// Work in the box's rotated frame at world scale, so non-uniform scale is handled correctly.
-	const FQuat Rotation = GetComponentQuat();
-	const FVector Centre = GetComponentLocation();
-	const FVector Extent = GetScaledBoxExtent().GetAbs();
-	const FVector Local = Rotation.UnrotateVector(WorldPoint - Centre);
-
-	const FVector Clamped(
-		FMath::Clamp(Local.X, -Extent.X, Extent.X),
-		FMath::Clamp(Local.Y, -Extent.Y, Extent.Y),
-		FMath::Clamp(Local.Z, -Extent.Z, Extent.Z));
-
-	return Centre + Rotation.RotateVector(Clamped);
-}
-
-float UHazardEvidenceComponent::GetDistanceTo(const FVector& WorldPoint) const
-{
-	return FVector::Dist(WorldPoint, GetClosestPoint(WorldPoint));
-}
-
-bool UHazardEvidenceComponent::IsInsideBox(const FVector& WorldPoint, float Tolerance) const
-{
-	const FVector Local = GetComponentQuat().UnrotateVector(WorldPoint - GetComponentLocation());
-	const FVector Limit = GetScaledBoxExtent().GetAbs() + FVector(FMath::Max(Tolerance, 0.f));
-
-	return FMath::Abs(Local.X) <= Limit.X
-		&& FMath::Abs(Local.Y) <= Limit.Y
-		&& FMath::Abs(Local.Z) <= Limit.Z;
+    return FMath::Abs(Local.X) <= E.X + TolX
+        && FMath::Abs(Local.Y) <= E.Y + TolY
+        && FMath::Abs(Local.Z) <= E.Z + TolZ;
 }
