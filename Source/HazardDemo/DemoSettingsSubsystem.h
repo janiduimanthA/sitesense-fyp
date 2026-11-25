@@ -64,7 +64,18 @@ public:
     UPROPERTY(BlueprintAssignable, Category = "Hazard Demo|Settings")
     FOnDetectionSettingsChanged OnSettingsChanged;
 
+    // ---- Visuals (step 3) ----
+
+    /** Shows or hides every demo visual: station rings, points and outlines, and the overlay. */
+    UFUNCTION(BlueprintCallable, Category = "Hazard Demo|Visuals")
+    void SetShowVisuals(bool bShow) { bShowVisuals = bShow; }
+
+    UFUNCTION(BlueprintPure, Category = "Hazard Demo|Visuals")
+    bool GetShowVisuals() const { return bShowVisuals; }
+
 private:
+    bool bShowVisuals = true;
+
     UPROPERTY()
     FDetectionSettings Settings;
 

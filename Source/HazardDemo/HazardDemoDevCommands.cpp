@@ -5,6 +5,8 @@
 //   Hazard.FlipVariants        the same as the V key
 //   Hazard.Readout             log the observation panel text (step 2)
 //   Hazard.TogglePause         pause or resume observation, the same as the P key (step 2)
+//   Hazard.Rings               log each station's range and size ring radii (step 3)
+//   Hazard.ProjectCheck        compare ProjectToViewport01 with the engine's own projection (step 3)
 // Compiled out of shipping builds. Delete this file to remove them; nothing else depends on it.
 
 #include "CoreMinimal.h"
@@ -16,6 +18,7 @@
 #include "HazardEvidenceComponent.h"
 #include "HazardSightLibrary.h"
 #include "ObservationComponent.h"
+#include "StationVisualsComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -137,6 +140,89 @@ namespace HazardDemoDevCommands
         UE_LOG(LogHazardDemo, Display, TEXT("Hazard.TogglePause: observation %s, %d samples kept"),
             Observation->IsPaused() ? TEXT("paused") : TEXT("running"), Observation->GetHistoryCount());
     }
+
+    static void Rings(UWorld* GivenWorld)
+    {
+        UWorld* World = FindPlayWorld(GivenWorld);
+        UDemoSettingsSubsystem* Demo = World ? World->GetSubsystem<UDemoSettingsSubsystem>() : nullptr;
+        if (!Demo)
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.Rings only works while playing."));
+            return;
+        }
+        for (const UHazardEvidenceComponent* Station : Demo->GetStations())
+        {
+            const UStationVisualsComponent* Visuals = Station->GetOwner() ? Station->GetOwner()->FindComponentByClass<UStationVisualsComponent>() : nullptr;
+            UE_LOG(LogHazardDemo, Display, TEXT("Hazard.Rings: Station %s range ring %.1f cm, size ring %.1f cm"),
+                *Station->StationId.ToString(),
+                Visuals ? Visuals->GetRangeRingRadius() : -1.f,
+                Visuals ? Visuals->GetSizeRingRadius() : -1.f);
+        }
+    }
+
+    static void ProjectCheck(UWorld* GivenWorld)
+    {
+        UWorld* World = FindPlayWorld(GivenWorld);
+        UDemoSettingsSubsystem* Demo = World ? World->GetSubsystem<UDemoSettingsSubsystem>() : nullptr;
+        APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
+        UObservationComponent* Observation = FindObservation(World);
+        if (!Demo || !PlayerController || !Observation || !Observation->Camera)
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.ProjectCheck only works while playing."));
+            return;
+        }
+
+        int32 SizeX = 0, SizeY = 0;
+        PlayerController->GetViewportSize(SizeX, SizeY);
+        if (SizeX <= 0 || SizeY <= 0)
+        {
+            return;
+        }
+
+        const UCameraComponent* Camera = Observation->Camera;
+        const double Aspect = static_cast<double>(SizeX) / SizeY;
+        const double TanH = FMath::Tan(FMath::DegreesToRadians(static_cast<double>(Camera->FieldOfView) * 0.5));
+        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.ProjectCheck: viewport %d x %d (aspect %.3f), camera FOV %.1f"), SizeX, SizeY, Aspect, Camera->FieldOfView);
+
+        for (const UHazardEvidenceComponent* Station : Demo->GetStations())
+        {
+            TArray<FVector> Points;
+            Station->GetCorners(Points);
+            Points.Add(Station->GetComponentLocation());
+
+            double MaxDiff = 0.0;
+            int32 Compared = 0;
+            for (const FVector& Point : Points)
+            {
+                FVector2D Guide;
+                FVector2D EnginePx;
+                const bool bGuide = UHazardSightLibrary::ProjectToViewport01(Camera->GetComponentLocation(), Camera->GetComponentQuat(), TanH, Aspect, Point, Guide);
+                const bool bEngine = PlayerController->ProjectWorldLocationToScreen(Point, EnginePx, /*bPlayerViewportRelative=*/ true);
+                if (bGuide && bEngine)
+                {
+                    const FVector2D Engine(EnginePx.X / SizeX, EnginePx.Y / SizeY);
+                    MaxDiff = FMath::Max(MaxDiff, FVector2D::Distance(Guide, Engine));
+                    ++Compared;
+                }
+            }
+
+            FVector2D CentreGuide, CentrePx;
+            UHazardSightLibrary::ProjectToViewport01(Camera->GetComponentLocation(), Camera->GetComponentQuat(), TanH, Aspect, Points.Last(), CentreGuide);
+            PlayerController->ProjectWorldLocationToScreen(Points.Last(), CentrePx, true);
+            UE_LOG(LogHazardDemo, Display, TEXT("  Station %s centre: guide (%.4f, %.4f) engine (%.4f, %.4f); %d points compared, largest gap %.4f of the screen"),
+                *Station->StationId.ToString(), CentreGuide.X, CentreGuide.Y, CentrePx.X / SizeX, CentrePx.Y / SizeY, Compared, MaxDiff);
+        }
+    }
+
+    static FAutoConsoleCommandWithWorld ProjectCheckCommand(
+        TEXT("Hazard.ProjectCheck"),
+        TEXT("Compares the demo's projection (ProjectToViewport01) with the engine's ProjectWorldLocationToScreen for every box corner."),
+        FConsoleCommandWithWorldDelegate::CreateStatic(&ProjectCheck));
+
+    static FAutoConsoleCommandWithWorld RingsCommand(
+        TEXT("Hazard.Rings"),
+        TEXT("Logs each station's range and size ring radii, as last drawn."),
+        FConsoleCommandWithWorldDelegate::CreateStatic(&Rings));
 
     static FAutoConsoleCommandWithWorld ReadoutCommand(
         TEXT("Hazard.Readout"),

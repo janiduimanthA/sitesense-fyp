@@ -1,0 +1,92 @@
+// ObservationOverlayWidget.h
+// Full-screen, click-through overlay that draws the step 3 on-screen visuals:
+//   - the centre circle (the near-centre cone) and a crosshair
+//   - per station: its screen outline, a line from the screen centre to it, its apparent-size circle
+//     and a dashed ghost circle at the minimum size
+//   - edge arrows for stations that are off screen
+//   - a panel per station: six lamps, each value against its limit, and a bar with a tick at the limit
+//   - a steadiness gauge with the last few seconds of turn rate
+// Positions are recomputed every frame from the player camera, using the same projection as the checks.
+// Pass and fail colours come from the latest observation sample.
+// Make a Widget Blueprint with this as its parent class (WBP_ObservationOverlay) and add it to the viewport.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Blueprint/UserWidget.h"
+#include "ObservationOverlayWidget.generated.h"
+
+class UObservationComponent;
+
+UCLASS()
+class HAZARDDEMO_API UObservationOverlayWidget : public UUserWidget
+{
+    GENERATED_BODY()
+
+public:
+    // ---- What to draw ----
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
+    bool bShowCentreCircle = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
+    bool bShowStationMarkers = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
+    bool bShowEdgeArrows = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
+    bool bShowStationPanels = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
+    bool bShowTurnGauge = true;
+
+    /** Show each station's variant in its panel. The student view turns this off in step 7. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
+    bool bShowVariant = true;
+
+    // ---- Layout ----
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout")
+    FVector2D PanelOrigin = FVector2D(16.0, 16.0);
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "300"))
+    float PanelWidth = 420.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout")
+    FVector2D GaugeSize = FVector2D(320.0, 96.0);
+
+    /** Space left below the gauge; the event log goes there in step 4. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "0"))
+    float GaugeBottomMargin = 160.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "1"))
+    float GaugeHistorySeconds = 10.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "6", ClampMax = "24"))
+    int32 FontSize = 10;
+
+    // ---- Colours ----
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
+    FLinearColor PassColor = FLinearColor(0.10f, 0.85f, 0.30f);
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
+    FLinearColor FailColor = FLinearColor(0.95f, 0.20f, 0.15f);
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
+    FLinearColor NeutralColor = FLinearColor(0.85f, 0.85f, 0.85f);
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
+    FLinearColor PanelColor = FLinearColor(0.f, 0.f, 0.f, 0.6f);
+
+protected:
+    virtual void NativeConstruct() override;
+
+    virtual int32 NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
+        FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle,
+        bool bParentEnabled) const override;
+
+private:
+    const UObservationComponent* FindObservation() const;
+};

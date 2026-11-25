@@ -1,20 +1,14 @@
 // HazardDemoTypes.h
 // Shared enums, the trace channel, settings and records for the hazard detection demo.
 // Step 2 adds FDetectionSettings and FObsSample.
+// Step 3 moves the trace channel into HazardSightChannel.h and adds per-point results to FSightTestResult.
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Engine/EngineTypes.h"
+#include "HazardSightChannel.h"
 #include "HazardDemoTypes.generated.h"
-
-/**
- * Trace channel used for every visibility check.
- * Must match the slot Unreal assigned to "HazardSight": open Config/DefaultEngine.ini,
- * find Name="HazardSight" under [/Script/Engine.CollisionProfile], and copy its Channel value here.
- * In this project slot 1 is taken by the template's Projectile channel, so HazardSight is slot 2.
- */
-#define ECC_HazardSight ECC_GameTraceChannel2
 
 UENUM(BlueprintType)
 enum class EHazardVariant : uint8
@@ -65,6 +59,14 @@ struct FSightTestResult
     /** Distance from the eye to the closest point on the evidence box, in cm. */
     UPROPERTY(BlueprintReadOnly, Category = "Hazard Demo")
     float DistanceCm = 0.f;
+
+    /** The sample points tested, in world space (step 3: drawn as spheres). */
+    UPROPERTY(BlueprintReadOnly, Category = "Hazard Demo")
+    TArray<FVector> Points;
+
+    /** For each entry in Points: true if its line of sight was clear. */
+    UPROPERTY(BlueprintReadOnly, Category = "Hazard Demo")
+    TArray<bool> PointClear;
 };
 
 /**

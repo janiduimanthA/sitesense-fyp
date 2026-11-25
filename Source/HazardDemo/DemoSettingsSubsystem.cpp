@@ -117,7 +117,7 @@ float UDemoSettingsSubsystem::GetRangeLimitFor(const UHazardEvidenceComponent* S
 }
 
 // ---------------------------------------------------------------------------
-// Console commands: hd.Set, hd.Get, hd.Reset
+// Console commands: hd.Set, hd.Get, hd.Reset, hd.Visuals
 // Typed into the in-game console (backtick key) during Play In Editor.
 // ---------------------------------------------------------------------------
 
@@ -180,6 +180,19 @@ namespace
             {
                 Demo->ResetSettings();
                 Report(TEXT("Detection settings reset to defaults"));
+            }
+        }));
+
+    FAutoConsoleCommandWithWorldAndArgs GHazardVisualsCommand(
+        TEXT("hd.Visuals"),
+        TEXT("Show or hide the demo visuals: hd.Visuals 1, hd.Visuals 0, or hd.Visuals on its own to toggle"),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            if (UDemoSettingsSubsystem* Demo = DemoIn(World))
+            {
+                const bool bShow = Args.Num() > 0 ? (FCString::Atoi(*Args[0]) != 0) : !Demo->GetShowVisuals();
+                Demo->SetShowVisuals(bShow);
+                Report(FString::Printf(TEXT("Demo visuals %s"), bShow ? TEXT("shown") : TEXT("hidden")));
             }
         }));
 }

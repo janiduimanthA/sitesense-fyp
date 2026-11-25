@@ -55,6 +55,7 @@ FSightTestResult UHazardSightLibrary::TraceStation(const UObject* WorldContextOb
         {
             ++Result.Clear;
         }
+        Result.PointClear.Add(bClear);
 
         if (bDrawDebug)
         {
@@ -70,7 +71,31 @@ FSightTestResult UHazardSightLibrary::TraceStation(const UObject* WorldContextOb
     Result.Total = Points.Num();
     Result.VisibleShare = Result.Total > 0 ? static_cast<float>(Result.Clear) / Result.Total : 0.f;
     Result.DistanceCm = static_cast<float>(FVector::Dist(Eye, Station->GetClosestPointOnBox(Eye)));
+    Result.Points = MoveTemp(Points);
     return Result;
+}
+
+bool UHazardSightLibrary::ProjectToViewport01(const FVector& ViewLocation, const FQuat& ViewRotation, double TanHalfHorizontalFov,
+    double AspectRatio, const FVector& WorldPoint, FVector2D& OutUV, FVector* OutCameraSpace)
+{
+    // Into camera space: X forward, Y right, Z up.
+    const FVector Local = ViewRotation.UnrotateVector(WorldPoint - ViewLocation);
+    if (OutCameraSpace)
+    {
+        *OutCameraSpace = Local;
+    }
+
+    if (Local.X <= 1.0 || TanHalfHorizontalFov <= 0.0 || AspectRatio <= 0.0)
+    {
+        return false; // behind, or at, the camera
+    }
+
+    // Horizontal field of view fixed, so the vertical one follows the aspect ratio.
+    const double TanHalfVerticalFov = TanHalfHorizontalFov / AspectRatio;
+
+    OutUV.X = 0.5 + 0.5 * (Local.Y / Local.X) / TanHalfHorizontalFov;
+    OutUV.Y = 0.5 - 0.5 * (Local.Z / Local.X) / TanHalfVerticalFov;
+    return true;
 }
 
 void UHazardSightLibrary::DebugTraceAllStations(const UObject* WorldContextObject, FVector Eye, const AActor* IgnoredActor)

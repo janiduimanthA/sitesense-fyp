@@ -116,9 +116,24 @@ void UObservationComponent::TakeSamples()
 
     for (const UHazardEvidenceComponent* Station : Demo->GetStations())
     {
-        const FObsSample Sample = MeasureStation(Station, Settings, Demo->GetRangeLimitFor(Station), Now);
+        FSightTestResult Sight;
+        const FObsSample Sample = MeasureStation(Station, Settings, Demo->GetRangeLimitFor(Station), Now, Sight);
         Latest.Add(Station->StationId, Sample);
+        LatestSight.Add(Station->StationId, MoveTemp(Sight));
         History.Add(Sample);
+    }
+
+    // One turn-rate entry per round, trimmed to the history window.
+    TurnRateHistory.Add(FVector2D(Now, PeakTurnRateSinceSample));
+    const double Oldest = Now - TurnRateHistorySeconds;
+    int32 FirstKept = 0;
+    while (FirstKept < TurnRateHistory.Num() && TurnRateHistory[FirstKept].X < Oldest)
+    {
+        ++FirstKept;
+    }
+    if (FirstKept > 0)
+    {
+        TurnRateHistory.RemoveAt(0, FirstKept);
     }
 
     ++SampleRounds;
@@ -126,7 +141,7 @@ void UObservationComponent::TakeSamples()
 }
 
 FObsSample UObservationComponent::MeasureStation(const UHazardEvidenceComponent* Station, const FDetectionSettings& Settings,
-    float RangeLimitCm, float Now) const
+    float RangeLimitCm, float Now, FSightTestResult& OutSight) const
 {
     FObsSample Out;
     Out.Time = Now;
@@ -190,8 +205,8 @@ FObsSample UObservationComponent::MeasureStation(const UHazardEvidenceComponent*
     Out.bBigEnough = Out.AlphaDeg >= Settings.MinSizeDeg;
 
     // 5. Not blocked: share of sample points with a clear line of sight (step 1 rule).
-    const FSightTestResult Sight = UHazardSightLibrary::TraceStation(this, Station, ViewLocation, GetOwner(), /*bDrawDebug=*/ false);
-    Out.VisibleShare = Sight.VisibleShare;
+    OutSight = UHazardSightLibrary::TraceStation(this, Station, ViewLocation, GetOwner(), /*bDrawDebug=*/ false);
+    Out.VisibleShare = OutSight.VisibleShare;
     Out.bVisible = Out.VisibleShare >= Settings.MinVisibleShare;
 
     // 6. Steady: peak turn rate since the previous sample.
@@ -203,19 +218,7 @@ FObsSample UObservationComponent::MeasureStation(const UHazardEvidenceComponent*
 
 bool UObservationComponent::ProjectToViewport(const FVector& WorldPoint, FVector2D& OutUV) const
 {
-    // Into camera space: X forward, Y right, Z up.
-    const FVector Local = ViewRotation.UnrotateVector(WorldPoint - ViewLocation);
-    if (Local.X <= 1.0)
-    {
-        return false; // behind, or at, the camera
-    }
-
-    // Unreal keeps the horizontal field of view fixed by default, so the vertical one follows the aspect ratio.
-    const double TanHalfVerticalFov = TanHalfHorizontalFov / ViewAspectRatio;
-
-    OutUV.X = 0.5 + 0.5 * (Local.Y / Local.X) / TanHalfHorizontalFov;
-    OutUV.Y = 0.5 - 0.5 * (Local.Z / Local.X) / TanHalfVerticalFov;
-    return true;
+    return UHazardSightLibrary::ProjectToViewport01(ViewLocation, ViewRotation, TanHalfHorizontalFov, ViewAspectRatio, WorldPoint, OutUV);
 }
 
 TArray<FObsSample> UObservationComponent::GetLatestSamples() const
@@ -237,10 +240,32 @@ TArray<FObsSample> UObservationComponent::GetLatestSamples() const
     return Out;
 }
 
+bool UObservationComponent::GetLatestSample(FName StationId, FObsSample& OutSample) const
+{
+    if (const FObsSample* Sample = Latest.Find(StationId))
+    {
+        OutSample = *Sample;
+        return true;
+    }
+    return false;
+}
+
+bool UObservationComponent::GetLatestSight(FName StationId, FSightTestResult& OutSight) const
+{
+    if (const FSightTestResult* Sight = LatestSight.Find(StationId))
+    {
+        OutSight = *Sight;
+        return true;
+    }
+    return false;
+}
+
 void UObservationComponent::ClearHistory()
 {
     History.Reset();
     Latest.Reset();
+    LatestSight.Reset();
+    TurnRateHistory.Reset();
     SampleRounds = 0;
 }
 

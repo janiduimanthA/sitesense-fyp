@@ -1,6 +1,8 @@
 // HazardSightLibrary.h
 // Line-of-sight tests against hazard stations, plus two step 1 test tools.
 // TraceStation is reused by the observation component in step 2.
+// Step 3: TraceStation also returns per-point results, and ProjectToViewport01 is the one
+// projection shared by the checks and the on-screen overlay.
 
 #pragma once
 
@@ -37,4 +39,13 @@ public:
     /** Step 1 test tool: swaps every station between its hazardous and safe version. */
     UFUNCTION(BlueprintCallable, Category = "Hazard Demo", meta = (WorldContext = "WorldContextObject"))
     static void FlipAllVariants(const UObject* WorldContextObject);
+
+    /**
+     * The one projection used by both the checks and the overlay. Rotates WorldPoint into camera space
+     * (X forward, Y right, Z up) and maps it to 0..1 viewport coordinates, keeping the horizontal field
+     * of view fixed (Unreal's default). Returns false when the point is behind the camera.
+     * OutCameraSpace, if given, always receives the camera-space point, even when behind.
+     */
+    static bool ProjectToViewport01(const FVector& ViewLocation, const FQuat& ViewRotation, double TanHalfHorizontalFov,
+        double AspectRatio, const FVector& WorldPoint, FVector2D& OutUV, FVector* OutCameraSpace = nullptr);
 };
