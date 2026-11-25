@@ -8,6 +8,9 @@
 //   - a steadiness gauge with the last few seconds of turn rate
 // Step 4 adds: amber for attended-but-not-yet-counted, an attended-time row with the OBSERVED badge,
 // a timeline strip of episodes under each panel, attended time in the station label, and the event log.
+// Step 5 adds the tablet UI (frame, zoom, flag counter, hold and cooldown rings, capture flash, refusal message),
+// which is drawn even when the demo visuals are hidden, because the student uses it; and, in presenter mode only,
+// a live framing card beside each station and flag ticks on the timeline strips.
 // Positions are recomputed every frame from the player camera, using the same projection as the checks.
 // Pass and fail colours come from the latest observation sample.
 // Make a Widget Blueprint with this as its parent class (WBP_ObservationOverlay) and add it to the viewport.
@@ -19,6 +22,7 @@
 #include "ObservationOverlayWidget.generated.h"
 
 class UObservationComponent;
+class UInspectionTabletComponent;
 
 UCLASS()
 class HAZARDDEMO_API UObservationOverlayWidget : public UUserWidget
@@ -52,6 +56,10 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
     bool bShowEventLog = true;
+
+    /** Live framing score and evidence beside each station while the tablet is up (presenter only). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
+    bool bShowFramingCards = true;
 
     // ---- Layout ----
 
@@ -104,6 +112,10 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
     FLinearColor NeutralColor = FLinearColor(0.85f, 0.85f, 0.85f);
 
+    /** Flag ticks on the timeline strips (step 5). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
+    FLinearColor FlagColor = FLinearColor(1.00f, 0.90f, 0.30f);
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
     FLinearColor PanelColor = FLinearColor(0.f, 0.f, 0.f, 0.6f);
 
@@ -116,4 +128,5 @@ protected:
 
 private:
     const UObservationComponent* FindObservation() const;
+    const UInspectionTabletComponent* FindTablet() const;
 };

@@ -62,10 +62,12 @@ UStaticMeshComponent* UStationVisualsComponent::MakeRing(const TCHAR* Name, TObj
     UStaticMeshComponent* Ring = NewObject<UStaticMeshComponent>(GetOwner(), Name);
     Ring->SetStaticMesh(RingMesh);
 
-    // A display-only mesh: it must never block the player, traces or navigation.
+    // A display-only mesh: it must never block the player, traces or navigation,
+    // and it stays out of the tablet's photos (step 5).
     Ring->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Ring->SetCastShadow(false);
     Ring->SetCanEverAffectNavigation(false);
+    Ring->SetHiddenInSceneCapture(true);
 
     // Placed in world space every frame: flat on the floor whatever the station's rotation.
     Ring->SetUsingAbsoluteLocation(true);
@@ -99,6 +101,7 @@ void UStationVisualsComponent::CreateParts()
     SamplePoints->SetCollisionEnabled(ECollisionEnabled::NoCollision);
     SamplePoints->SetCastShadow(false);
     SamplePoints->SetCanEverAffectNavigation(false);
+    SamplePoints->SetHiddenInSceneCapture(true);
 
     // Instances are given in world space, so keep the component itself at the world origin.
     SamplePoints->SetUsingAbsoluteLocation(true);

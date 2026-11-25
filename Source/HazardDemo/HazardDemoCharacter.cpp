@@ -9,6 +9,7 @@
 #include "InputActionValue.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HazardDemo.h"
+#include "InspectionTabletComponent.h"
 
 AHazardDemoCharacter::AHazardDemoCharacter()
 {
@@ -81,6 +82,12 @@ void AHazardDemoCharacter::LookInput(const FInputActionValue& Value)
 {
 	// get the Vector2D look axis
 	FVector2D LookAxisVector = Value.Get<FVector2D>();
+
+	// Hazard demo step 5: steady aim when zoomed, so the same mouse movement covers the same share of the screen.
+	if (const UInspectionTabletComponent* Tablet = FindComponentByClass<UInspectionTabletComponent>())
+	{
+		LookAxisVector *= Tablet->GetLookScale();
+	}
 
 	// pass the axis values to the aim input
 	DoAim(LookAxisVector.X, LookAxisVector.Y);

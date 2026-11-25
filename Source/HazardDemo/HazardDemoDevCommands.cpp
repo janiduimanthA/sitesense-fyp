@@ -4,9 +4,11 @@
 //   Hazard.TraceTest [X Y Z]   trace every station from the player camera (or from X Y Z) and log the result
 //   Hazard.FlipVariants        the same as the V key
 //   Hazard.Readout             log the observation panel text (step 2)
-//   Hazard.TogglePause         pause or resume observation, the same as the P key (step 2)
+//   Hazard.TogglePause [0|1]   pause or resume observation (the Manual reason), like the P key (step 2)
 //   Hazard.Rings               log each station's range and size ring radii (step 3)
 //   Hazard.ProjectCheck        compare ProjectToViewport01 with the engine's own projection (step 3)
+//   Hazard.Tablet ...          drive the inspection tablet in place of the mouse, and log its flags (step 5)
+//   Hazard.PawnCall Fn [Args]  call a Blueprint function or custom event on the player pawn (step 5)
 // Compiled out of shipping builds. Delete this file to remove them; nothing else depends on it.
 
 #include "CoreMinimal.h"
@@ -17,14 +19,21 @@
 #include "HazardDemo.h"
 #include "HazardEvidenceComponent.h"
 #include "HazardSightLibrary.h"
+#include "InspectionTabletComponent.h"
 #include "ObservationComponent.h"
 #include "StationVisualsComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/Engine.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "Kismet/KismetRenderingLibrary.h"
+#include "Misc/StringOutputDevice.h"
+#include "Misc/Paths.h"
 
 namespace HazardDemoDevCommands
 {
@@ -128,7 +137,7 @@ namespace HazardDemoDevCommands
         UE_LOG(LogHazardDemo, Display, TEXT("Hazard.Readout\n%s"), *Observation->BuildReadout().ToString());
     }
 
-    static void TogglePause(UWorld* GivenWorld)
+    static void TogglePause(const TArray<FString>& Args, UWorld* GivenWorld)
     {
         UObservationComponent* Observation = FindObservation(FindPlayWorld(GivenWorld));
         if (!Observation)
@@ -136,10 +145,149 @@ namespace HazardDemoDevCommands
             UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.TogglePause: no Observation component on the player pawn (are you playing?)."));
             return;
         }
-        Observation->SetPaused(!Observation->IsPaused());
+        // With 0 or 1, sets the Manual pause reason directly (step 5: other reasons may also be holding sampling paused).
+        Observation->SetPaused(Args.Num() > 0 ? FCString::Atoi(*Args[0]) != 0 : !Observation->IsPaused());
         UE_LOG(LogHazardDemo, Display, TEXT("Hazard.TogglePause: observation %s, %d samples kept"),
             Observation->IsPaused() ? TEXT("paused") : TEXT("running"), Observation->GetHistoryCount());
     }
+
+    /** The first player's pawn in the playing world, or null. */
+    static APawn* FindPawn(UWorld* World)
+    {
+        APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
+        return PlayerController ? PlayerController->GetPawn() : nullptr;
+    }
+
+    /** Logs the tablet's state and every flag. */
+    static void LogTabletStatus(const UInspectionTabletComponent* Tablet, const APawn* Pawn)
+    {
+        const UObservationComponent* Observation = Pawn->FindComponentByClass<UObservationComponent>();
+        const UCameraComponent* Camera = Pawn->FindComponentByClass<UCameraComponent>();
+        const ACharacter* Character = Cast<ACharacter>(Pawn);
+
+        float RefusalTime = 0.f;
+        const FString Refusal = Tablet->GetLastRefusal(RefusalTime);
+        UE_LOG(LogHazardDemo, Display,
+            TEXT("Hazard.Tablet status: raised %d, zoom %.0fx, look scale %.2f, FOV %.2f, walk %.0f, holding %d (%.2f), cooldown %.2f s, flags %d / %d, pending %d, submitted %d, last refusal \"%s\"; observation %s, %d samples"),
+            Tablet->IsRaised() ? 1 : 0, Tablet->GetZoomFactor(), Tablet->GetLookScale(), Camera ? Camera->FieldOfView : -1.f,
+            Character ? Character->GetCharacterMovement()->MaxWalkSpeed : -1.f,
+            Tablet->IsHolding() ? 1 : 0, Tablet->GetHoldProgress(), Tablet->GetCooldownRemaining(), Tablet->GetFlagsUsed(), Tablet->GetBudget(),
+            Tablet->GetPendingSlot(), Tablet->IsSubmitted() ? 1 : 0, *Refusal,
+            Observation ? (Observation->IsPaused() ? TEXT("paused") : TEXT("running")) : TEXT("missing"),
+            Observation ? Observation->GetHistoryCount() : -1);
+
+        for (int32 Slot = 0; Slot < Tablet->GetFlagCount(); ++Slot)
+        {
+            FFlagRecord Flag;
+            Tablet->GetFlag(Slot, Flag);
+            FString Framing;
+            for (const FFramingTerms& Terms : Flag.Framing)
+            {
+                Framing += FString::Printf(TEXT(" %s[F %.3f i %.2f v %.2f A %.4f size %.2f ctr %.3f ev %.2f%s]"), *Terms.StationId.ToString(),
+                    Terms.Score, Terms.InFrame, Terms.Visible, Terms.AreaShare, Terms.SizeTerm, Terms.Centring, Terms.EvidenceSec,
+                    Terms.bCandidate ? TEXT(" cand") : TEXT(""));
+            }
+            UE_LOG(LogHazardDemo, Display, TEXT("  slot %d: %s | hold %.2f -> %.2f, target %s%s, photo %s%s"), Slot,
+                *Tablet->DescribeFlag(Slot).ToString(), Flag.HoldStartTime, Flag.Time, *Flag.TargetStation.ToString(),
+                Flag.bAmbiguous ? TEXT(" (ambiguous)") : TEXT(""),
+                Flag.Photo ? *FString::Printf(TEXT("%dx%d"), Flag.Photo->SizeX, Flag.Photo->SizeY) : TEXT("none"), *Framing);
+        }
+    }
+
+    /**
+     * Hazard.Tablet raise | lower | zoom +1/-1 | hold | release | classify Type Consequence | delete Slot | submit
+     *               | menu Name 0/1 | photo Slot | status
+     * Calls the inspection tablet directly, standing in for the mouse buttons and wheel.
+     */
+    static void DriveTablet(const TArray<FString>& Args, UWorld* GivenWorld)
+    {
+        UWorld* World = FindPlayWorld(GivenWorld);
+        APawn* Pawn = FindPawn(World);
+        UInspectionTabletComponent* Tablet = Pawn ? Pawn->FindComponentByClass<UInspectionTabletComponent>() : nullptr;
+        if (!Tablet)
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.Tablet: no Inspection Tablet component on the player pawn (are you playing?)."));
+            return;
+        }
+
+        const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("status"));
+        auto IntArg = [&Args](int32 Index, int32 Default) { return Args.IsValidIndex(Index) ? FCString::Atoi(*Args[Index]) : Default; };
+
+        if (Verb == TEXT("raise"))         { Tablet->RaiseTablet(); }
+        else if (Verb == TEXT("lower"))    { Tablet->LowerTablet(); }
+        else if (Verb == TEXT("zoom"))     { Tablet->StepZoom(IntArg(1, 1)); }
+        else if (Verb == TEXT("hold"))     { Tablet->BeginHold(); }
+        else if (Verb == TEXT("release"))  { Tablet->EndHold(); }
+        else if (Verb == TEXT("classify"))
+        {
+            const bool bOk = Tablet->Classify(IntArg(1, 0), IntArg(2, 0));
+            UE_LOG(LogHazardDemo, Display, TEXT("Hazard.Tablet classify -> %s"), bOk ? TEXT("true") : TEXT("false"));
+        }
+        else if (Verb == TEXT("delete"))
+        {
+            const bool bOk = Tablet->DeleteFlag(IntArg(1, 0));
+            UE_LOG(LogHazardDemo, Display, TEXT("Hazard.Tablet delete -> %s"), bOk ? TEXT("true") : TEXT("false"));
+        }
+        else if (Verb == TEXT("submit"))
+        {
+            const bool bOk = Tablet->SubmitReport();
+            UE_LOG(LogHazardDemo, Display, TEXT("Hazard.Tablet submit -> %s"), bOk ? TEXT("true") : TEXT("false"));
+        }
+        else if (Verb == TEXT("menu") && Args.Num() >= 3)
+        {
+            Tablet->SetMenuOpen(FName(*Args[1]), IntArg(2, 1) != 0);
+        }
+        else if (Verb == TEXT("photo"))
+        {
+            // Saves a flag's photo as Saved/HazardDemo/Photo_<number>.png, to check what the capture recorded.
+            const int32 Slot = IntArg(1, 0);
+            UTextureRenderTarget2D* Photo = Tablet->GetFlagPhoto(Slot);
+            if (!Photo)
+            {
+                UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.Tablet photo: slot %d has no photo."), Slot);
+                return;
+            }
+            const FString Dir = FPaths::ProjectSavedDir() / TEXT("HazardDemo");
+            const FString Name = FString::Printf(TEXT("Photo_%d.png"), Slot + 1);
+            UKismetRenderingLibrary::ExportRenderTarget(World, Photo, Dir, Name);
+            UE_LOG(LogHazardDemo, Display, TEXT("Hazard.Tablet photo: slot %d saved to %s"), Slot, *FPaths::ConvertRelativePathToFull(Dir / Name));
+        }
+        else if (Verb != TEXT("status"))
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.Tablet: unknown action \"%s\"."), *Verb);
+            return;
+        }
+
+        LogTabletStatus(Tablet, Pawn);
+    }
+
+    /**
+     * Hazard.PawnCall FunctionName [Args...]
+     * Calls a Blueprint function or custom event (no output) on the player pawn, e.g. the handler a key would run.
+     */
+    static void PawnCall(const TArray<FString>& Args, UWorld* GivenWorld)
+    {
+        APawn* Pawn = FindPawn(FindPlayWorld(GivenWorld));
+        if (!Pawn || Args.Num() == 0)
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.PawnCall: needs a function name and a playing pawn."));
+            return;
+        }
+        FStringOutputDevice Output;
+        const bool bOk = Pawn->CallFunctionByNameWithArguments(*FString::Join(Args, TEXT(" ")), Output, nullptr, /*bForceCallWithNonExec=*/ true);
+        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.PawnCall %s on %s -> %s %s"), *Args[0], *Pawn->GetName(),
+            bOk ? TEXT("called") : TEXT("not found"), *Output);
+    }
+
+    static FAutoConsoleCommandWithWorldAndArgs TabletCommand(
+        TEXT("Hazard.Tablet"),
+        TEXT("Drives the inspection tablet without the mouse. Usage: Hazard.Tablet raise|lower|zoom N|hold|release|classify T C|delete Slot|submit|menu Name 0/1|photo Slot|status"),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&DriveTablet));
+
+    static FAutoConsoleCommandWithWorldAndArgs PawnCallCommand(
+        TEXT("Hazard.PawnCall"),
+        TEXT("Calls a Blueprint function or custom event on the player pawn. Usage: Hazard.PawnCall FunctionName [Args...]"),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PawnCall));
 
     static void Rings(UWorld* GivenWorld)
     {
@@ -229,10 +377,10 @@ namespace HazardDemoDevCommands
         TEXT("Logs the observation panel text for the player pawn."),
         FConsoleCommandWithWorldDelegate::CreateStatic(&Readout));
 
-    static FAutoConsoleCommandWithWorld TogglePauseCommand(
+    static FAutoConsoleCommandWithWorldAndArgs TogglePauseCommand(
         TEXT("Hazard.TogglePause"),
-        TEXT("Pauses or resumes observation sampling, the same as the P key."),
-        FConsoleCommandWithWorldDelegate::CreateStatic(&TogglePause));
+        TEXT("Pauses or resumes observation sampling (the Manual pause reason, like the P key). Usage: Hazard.TogglePause [0|1]"),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TogglePause));
 
     static FAutoConsoleCommandWithWorldAndArgs TraceTestCommand(
         TEXT("Hazard.TraceTest"),

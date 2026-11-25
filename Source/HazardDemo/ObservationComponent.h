@@ -4,6 +4,7 @@
 // Step 3: per-point visibility results, a turn-rate history and per-station getters.
 // Step 4: episodes, attended time and the observed state per station (via FEpisodeTracker),
 // logging of check flips and episode events, and hd.Verify (live state against a replay of the raw history).
+// Step 5: named pause reasons, so the tablet's menus and the manual pause key never undo each other.
 
 #pragma once
 
@@ -45,9 +46,17 @@ public:
 
     // ---- Control ----
 
-    /** Stops sampling, for example while a menu has focus, so menu time never counts as looking. Ends open episodes. */
+    /** Manual pause (the P key). Same as SetPauseReason("Manual", bInPaused). */
     UFUNCTION(BlueprintCallable, Category = "Observation")
     void SetPaused(bool bInPaused);
+
+    /**
+     * Pauses or resumes sampling for one named reason, e.g. "Classify" or "Report" (step 5).
+     * Sampling runs only while no reason is active, so one menu closing never resumes sampling another still needs paused.
+     * Pausing ends open episodes, so menu time never counts as looking.
+     */
+    UFUNCTION(BlueprintCallable, Category = "Observation")
+    void SetPauseReason(FName Reason, bool bActive);
 
     UFUNCTION(BlueprintPure, Category = "Observation")
     bool IsPaused() const { return bPaused; }
@@ -140,6 +149,10 @@ private:
 
     UDemoSettingsSubsystem* GetDemo() const;
 
+    /** Switches sampling off or on; Reason names what caused the switch, for the log. */
+    void ApplyPause(bool bNowPaused, FName Reason);
+
+    TSet<FName> PauseReasons;
     bool bPaused = false;
     bool bNextIsFirstAfterPause = false;
     float TimeSinceSample = 0.f;

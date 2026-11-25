@@ -90,12 +90,31 @@ UDemoSettingsSubsystem* UObservationComponent::GetDemo() const
 
 void UObservationComponent::SetPaused(bool bInPaused)
 {
-    if (bInPaused == bPaused)
+    SetPauseReason(TEXT("Manual"), bInPaused);
+}
+
+void UObservationComponent::SetPauseReason(FName Reason, bool bActive)
+{
+    const bool bWasPaused = PauseReasons.Num() > 0;
+    if (bActive)
     {
-        return;
+        PauseReasons.Add(Reason);
+    }
+    else
+    {
+        PauseReasons.Remove(Reason);
     }
 
-    bPaused = bInPaused;
+    const bool bNowPaused = PauseReasons.Num() > 0;
+    if (bNowPaused != bWasPaused)
+    {
+        ApplyPause(bNowPaused, Reason);
+    }
+}
+
+void UObservationComponent::ApplyPause(bool bNowPaused, FName Reason)
+{
+    bPaused = bNowPaused;
     TimeSinceSample = 0.f;
     PeakTurnRateSinceSample = 0.f;
     LastRoundTime = -1.f; // the first sample after a pause stands for one nominal interval
@@ -121,7 +140,8 @@ void UObservationComponent::SetPaused(bool bInPaused)
 
     if (Demo)
     {
-        Demo->AddLog(EDemoLogCategory::Session, bPaused ? TEXT("Observation paused") : TEXT("Observation resumed"));
+        Demo->AddLog(EDemoLogCategory::Session, FString::Printf(TEXT("Observation %s (%s)"),
+            bPaused ? TEXT("paused") : TEXT("resumed"), *Reason.ToString()));
     }
 }
 

@@ -3,6 +3,7 @@
 // Step 2 adds FDetectionSettings and FObsSample.
 // Step 3 moves the trace channel into HazardSightChannel.h and adds per-point results to FSightTestResult.
 // Step 4 adds the sample interval, episodes, per-station state and the event log types.
+// Step 5 adds the framing terms and the flag record.
 
 #pragma once
 
@@ -10,6 +11,8 @@
 #include "Engine/EngineTypes.h"
 #include "HazardSightChannel.h"
 #include "HazardDemoTypes.generated.h"
+
+class UTextureRenderTarget2D;
 
 UENUM(BlueprintType)
 enum class EHazardVariant : uint8
@@ -361,4 +364,112 @@ struct FDemoLogEntry
 
     UPROPERTY(BlueprintReadOnly, Category = "Log")
     FString Message;
+};
+
+// ---------------------------------------------------------------------------
+// Step 5: framing and flags
+// ---------------------------------------------------------------------------
+
+/** How well one photo frames one station: F = i * v * min(1, A / A*) * centring. */
+USTRUCT(BlueprintType)
+struct FFramingTerms
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    FName StationId;
+
+    /** i: share of the sample points that project inside the photo. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float InFrame = 0.f;
+
+    /** v: share of the sample points with a clear line of sight. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float Visible = 0.f;
+
+    /** A: share of the photo covered by the box's projected rectangle, clipped to the frame. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float AreaShare = 0.f;
+
+    /** min(1, A / A*). */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float SizeTerm = 0.f;
+
+    /** 1 - (distance from the box centre to the photo centre / half the photo diagonal). */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float Centring = 0.f;
+
+    /** F, the product of the four terms. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float Score = 0.f;
+
+    /** F reached the framing minimum. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    bool bCandidate = false;
+
+    /** Attended time this station had before the hold began: the evidence behind the flag. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float EvidenceSec = 0.f;
+};
+
+/** One flag: the capture, its framing of every station, the student's answers and what happened to it. */
+USTRUCT(BlueprintType)
+struct FFlagRecord
+{
+    GENERATED_BODY()
+
+    /** 1-based number shown to the student. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    int32 Number = 0;
+
+    /** When the capture was taken (world seconds). */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float Time = 0.f;
+
+    /** When the steady hold that led to the capture began. Evidence counts only before this. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float HoldStartTime = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    FVector CameraLocation = FVector::ZeroVector;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    FRotator CameraRotation = FRotator::ZeroRotator;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float FieldOfView = 90.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float ZoomFactor = 1.f;
+
+    /** Framing of every station at capture, in station order. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    TArray<FFramingTerms> Framing;
+
+    /** The station the flag was resolved to; None for an unframed flag. Set at classification. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    FName TargetStation;
+
+    /** More than one station reached the framing minimum. */
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    bool bAmbiguous = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    bool bClassified = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    EHazardType ChosenType = EHazardType::FallingObject;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    EHazardConsequence ChosenConsequence = EHazardConsequence::HeadStrike;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    bool bDeleted = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Flag")
+    float DeletedTime = -1.f;
+
+    /** The photo, 640 x 360 by default. Kept in memory only. */
+    UPROPERTY(BlueprintReadOnly, Transient, Category = "Flag")
+    TObjectPtr<UTextureRenderTarget2D> Photo;
 };
