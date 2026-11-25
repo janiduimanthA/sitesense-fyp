@@ -3,6 +3,8 @@
 // editor's Cmd box without the keyboard, and log the numbers:
 //   Hazard.TraceTest [X Y Z]   trace every station from the player camera (or from X Y Z) and log the result
 //   Hazard.FlipVariants        the same as the V key
+//   Hazard.Readout             log the observation panel text (step 2)
+//   Hazard.TogglePause         pause or resume observation, the same as the P key (step 2)
 // Compiled out of shipping builds. Delete this file to remove them; nothing else depends on it.
 
 #include "CoreMinimal.h"
@@ -13,6 +15,7 @@
 #include "HazardDemo.h"
 #include "HazardEvidenceComponent.h"
 #include "HazardSightLibrary.h"
+#include "ObservationComponent.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -102,6 +105,48 @@ namespace HazardDemoDevCommands
                 *Station->StationId.ToString(), *UEnum::GetDisplayValueAsText(Station->Variant).ToString());
         }
     }
+
+    /** The Observation component on the first player's pawn, or null. */
+    static UObservationComponent* FindObservation(UWorld* World)
+    {
+        APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
+        APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+        return Pawn ? Pawn->FindComponentByClass<UObservationComponent>() : nullptr;
+    }
+
+    static void Readout(UWorld* GivenWorld)
+    {
+        UObservationComponent* Observation = FindObservation(FindPlayWorld(GivenWorld));
+        if (!Observation)
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.Readout: no Observation component on the player pawn (are you playing?)."));
+            return;
+        }
+        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.Readout\n%s"), *Observation->BuildReadout().ToString());
+    }
+
+    static void TogglePause(UWorld* GivenWorld)
+    {
+        UObservationComponent* Observation = FindObservation(FindPlayWorld(GivenWorld));
+        if (!Observation)
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.TogglePause: no Observation component on the player pawn (are you playing?)."));
+            return;
+        }
+        Observation->SetPaused(!Observation->IsPaused());
+        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.TogglePause: observation %s, %d samples kept"),
+            Observation->IsPaused() ? TEXT("paused") : TEXT("running"), Observation->GetHistoryCount());
+    }
+
+    static FAutoConsoleCommandWithWorld ReadoutCommand(
+        TEXT("Hazard.Readout"),
+        TEXT("Logs the observation panel text for the player pawn."),
+        FConsoleCommandWithWorldDelegate::CreateStatic(&Readout));
+
+    static FAutoConsoleCommandWithWorld TogglePauseCommand(
+        TEXT("Hazard.TogglePause"),
+        TEXT("Pauses or resumes observation sampling, the same as the P key."),
+        FConsoleCommandWithWorldDelegate::CreateStatic(&TogglePause));
 
     static FAutoConsoleCommandWithWorldAndArgs TraceTestCommand(
         TEXT("Hazard.TraceTest"),
