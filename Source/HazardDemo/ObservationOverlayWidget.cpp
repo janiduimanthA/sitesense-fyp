@@ -91,11 +91,27 @@ namespace
         FString Label;
         FString Value;
         FString Limit;
-        bool bPass = false;
+        FLinearColor Colour;
         bool bBar = false;
         double Fraction = 0.0;      // bar fill, 0..1
         double LimitFraction = 0.0; // tick position, 0..1
     };
+
+    FLinearColor CategoryColour(EDemoLogCategory Category)
+    {
+        switch (Category)
+        {
+        case EDemoLogCategory::Session:  return FLinearColor(0.95f, 0.95f, 0.95f);
+        case EDemoLogCategory::Settings: return FLinearColor(0.35f, 0.85f, 1.00f);
+        case EDemoLogCategory::Check:    return FLinearColor(0.60f, 0.60f, 0.60f);
+        case EDemoLogCategory::Obs:      return FLinearColor(0.45f, 0.95f, 0.55f);
+        case EDemoLogCategory::Tablet:   return FLinearColor(0.55f, 0.65f, 1.00f);
+        case EDemoLogCategory::Flag:     return FLinearColor(1.00f, 0.90f, 0.30f);
+        case EDemoLogCategory::Eval:     return FLinearColor(1.00f, 0.50f, 0.95f);
+        case EDemoLogCategory::Pattern:  return FLinearColor(1.00f, 0.55f, 0.20f);
+        default:                         return FLinearColor::White;
+        }
+    }
 }
 
 void UObservationOverlayWidget::NativeConstruct()
@@ -120,7 +136,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
     const UWorld* World = GetWorld();
     const UDemoSettingsSubsystem* Demo = World ? World->GetSubsystem<UDemoSettingsSubsystem>() : nullptr;
     const UObservationComponent* Obs = FindObservation();
-    if (!Demo || !Demo->GetShowVisuals() || !Obs || !Obs->Camera)
+    if (!World || !Demo || !Demo->GetShowVisuals() || !Obs || !Obs->Camera)
     {
         return LayerId;
     }
@@ -135,7 +151,23 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
     const FOverlayPainter P{ OutDrawElements, AllottedGeometry, Layer, FCoreStyle::GetDefaultFontStyle(TEXT("Mono"), FontSize) };
     const FDetectionSettings S = Demo->GetSettings();
     const TArray<UHazardEvidenceComponent*> Stations = Demo->GetStations();
+    const double Now = World->GetTimeSeconds();
     const TCHAR* Deg = TEXT("°");
+
+    // Red: not attended. Amber: attended, episode under the minimum. Green: attended, episode counted.
+    auto StateColour = [this](const FStationObsState* State)
+    {
+        if (!State)
+        {
+            return NeutralColor;
+        }
+        switch (State->CurrentState)
+        {
+        case EAttendState::Counting: return PassColor;
+        case EAttendState::Building: return AmberColor;
+        default:                     return FailColor;
+        }
+    };
 
     // Live view of the player camera, through the same projection the checks use.
     const FVector ViewLoc = Obs->Camera->GetComponentLocation();
@@ -166,6 +198,8 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
     {
         FObsSample Sample;
         const bool bHas = Obs->GetLatestSample(Station->StationId, Sample);
+        const FEpisodeTracker* Tracker = Obs->FindTracker(Station->StationId);
+        const FStationObsState* State = Tracker ? &Tracker->GetState() : nullptr;
         const FString Id = Station->StationId.ToString();
 
         // Screen outline from the projected corners in front of the camera.
@@ -191,7 +225,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         FVector CameraSpace;
         const bool bCentreInFront = UHazardSightLibrary::ProjectToViewport01(ViewLoc, ViewRot, TanH, Aspect, Centre, CentreUV, &CameraSpace);
 
-        const FLinearColor Overall = !bHas ? NeutralColor : (Sample.bAttended ? PassColor : FailColor);
+        const FLinearColor Overall = StateColour(State);
 
         if (bAnyInside && bCentreInFront)
         {
@@ -204,7 +238,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
             const FVector2D ClampedMin(FMath::Clamp(RectMin.X, 0.0, Size.X), FMath::Clamp(RectMin.Y, 0.0, Size.Y));
             const FVector2D ClampedMax(FMath::Clamp(RectMax.X, 0.0, Size.X), FMath::Clamp(RectMax.Y, 0.0, Size.Y));
 
-            // Box outline: green when attended.
+            // Box outline: red, amber or green.
             P.Rect(ClampedMin, ClampedMax, Overall, 1.5f);
 
             // Line from the screen centre to the box centre: the near-centre check.
@@ -224,9 +258,12 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                 P.Circle(C, GhostRadius, NeutralColor, 1.f, true);
             }
 
-            // Label above the outline.
+            // Label above the outline: ID, distance and attended time.
+            const float Attended = State ? State->AttendedSec : 0.f;
             P.Text(FVector2D(ClampedMin.X, ClampedMin.Y - FontSize * 2.0),
-                FString::Printf(TEXT("%s  %.1f m"), *Id, Distance / 100.0), Overall);
+                FString::Printf(TEXT("%s  %.1f m  %.1f s%s"), *Id, Distance / 100.0, Attended,
+                    (State && State->bObserved) ? TEXT("  OBSERVED") : TEXT("")),
+                Overall);
         }
         else if (bShowEdgeArrows)
         {
@@ -252,70 +289,93 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         }
     }
 
-    // ---- Station panels: six lamps, values, limits and bars ----
+    // ---- Station panels: lamps, values, limits, bars, attended time and the timeline ----
     if (bShowStationPanels)
     {
         const double RowHeight = FontSize * 1.9;
-        const double PanelHeight = RowHeight * 7.0 + 12.0;
+        const int32 RowCount = 7;
+        const double TimelineBlock = bShowTimelines ? TimelineHeight + FontSize * 1.8 + 6.0 : 0.0;
+        const double PanelHeight = 6.0 + RowHeight * (RowCount + 1) + TimelineBlock + 6.0;
         double Y = PanelOrigin.Y;
 
         for (const UHazardEvidenceComponent* Station : Stations)
         {
             FObsSample Sample;
             const bool bHas = Obs->GetLatestSample(Station->StationId, Sample);
+            const FEpisodeTracker* Tracker = Obs->FindTracker(Station->StationId);
+            const FStationObsState* State = Tracker ? &Tracker->GetState() : nullptr;
             const double X = PanelOrigin.X;
 
             P.Fill(FVector2D(X, Y), FVector2D(PanelWidth, PanelHeight), PanelColor);
 
+            // Title: ID, variant (presenter only), current episode and the OBSERVED badge.
             FString Title = FString::Printf(TEXT("Station %s"), *Station->StationId.ToString());
             if (bShowVariant)
             {
                 Title += FString::Printf(TEXT("  (%s)"), *UEnum::GetDisplayValueAsText(Station->Variant).ToString());
             }
-            if (bHas && Sample.bAttended)
+            if (State && State->CurrentState != EAttendState::NotAttended)
             {
-                Title += TEXT("    ATTENDED");
+                Title += FString::Printf(TEXT("   episode %.1f s"), State->OpenEpisodeSec);
             }
-            P.Text(FVector2D(X + 8.0, Y + 6.0), Title, (bHas && Sample.bAttended) ? PassColor : NeutralColor);
+            P.Text(FVector2D(X + 8.0, Y + 6.0), Title, StateColour(State));
+            if (State && State->bObserved)
+            {
+                P.Text(FVector2D(X + PanelWidth - FontSize * 17.0, Y + 6.0),
+                    FString::Printf(TEXT("OBSERVED %s"), *UDemoSettingsSubsystem::FormatClock(State->ObservedTime)), PassColor);
+            }
 
             if (bHas)
             {
+                const float Attended = State ? State->AttendedSec : 0.f;
+                const bool bObserved = State && State->bObserved;
+                const FLinearColor AttendedColour = bObserved ? PassColor : (Attended > 0.f ? AmberColor : FailColor);
+
                 // Bars run from 0 to twice the limit, so the tick sits in the middle; visibility uses its natural 0..1 scale.
                 const TArray<FPanelRow> Rows = {
                     { TEXT("In range"),
                       FString::Printf(TEXT("%.1f m"), Sample.DistanceCm / 100.f),
                       FString::Printf(TEXT("<= %.1f m"), Sample.RangeLimitCm / 100.f),
-                      Sample.bInRange, true, Sample.DistanceCm / FMath::Max(2.0 * Sample.RangeLimitCm, 1.0), 0.5 },
+                      Sample.bInRange ? PassColor : FailColor, true,
+                      Sample.DistanceCm / FMath::Max(2.0 * Sample.RangeLimitCm, 1.0), 0.5 },
                     { TEXT("On screen"),
                       Sample.bOnScreen ? TEXT("yes") : TEXT("no"), TEXT(""),
-                      Sample.bOnScreen, false, 0.0, 0.0 },
+                      Sample.bOnScreen ? PassColor : FailColor, false, 0.0, 0.0 },
                     { TEXT("Near centre"),
                       FString::Printf(TEXT("%.1f%s"), Sample.ThetaDeg, Deg),
                       FString::Printf(TEXT("<= %.1f%s"), S.CentreConeDeg, Deg),
-                      Sample.bCentred, true, Sample.ThetaDeg / FMath::Max(2.0 * S.CentreConeDeg, 0.1), 0.5 },
+                      Sample.bCentred ? PassColor : FailColor, true,
+                      Sample.ThetaDeg / FMath::Max(2.0 * S.CentreConeDeg, 0.1), 0.5 },
                     { TEXT("Big enough"),
                       FString::Printf(TEXT("%.1f%s"), Sample.AlphaDeg, Deg),
                       FString::Printf(TEXT(">= %.1f%s"), S.MinSizeDeg, Deg),
-                      Sample.bBigEnough, true, Sample.AlphaDeg / FMath::Max(2.0 * S.MinSizeDeg, 0.1), 0.5 },
+                      Sample.bBigEnough ? PassColor : FailColor, true,
+                      Sample.AlphaDeg / FMath::Max(2.0 * S.MinSizeDeg, 0.1), 0.5 },
                     { TEXT("Not blocked"),
                       FString::Printf(TEXT("%.2f"), Sample.VisibleShare),
                       FString::Printf(TEXT(">= %.2f"), S.MinVisibleShare),
-                      Sample.bVisible, true, Sample.VisibleShare, S.MinVisibleShare },
+                      Sample.bVisible ? PassColor : FailColor, true,
+                      Sample.VisibleShare, S.MinVisibleShare },
                     { TEXT("Steady"),
                       FString::Printf(TEXT("%.0f%s/s"), Sample.TurnRateDegPerSec, Deg),
                       FString::Printf(TEXT("<= %.0f%s/s"), S.MaxTurnRateDegPerSec, Deg),
-                      Sample.bSteady, true, Sample.TurnRateDegPerSec / FMath::Max(2.0 * S.MaxTurnRateDegPerSec, 0.1), 0.5 },
+                      Sample.bSteady ? PassColor : FailColor, true,
+                      Sample.TurnRateDegPerSec / FMath::Max(2.0 * S.MaxTurnRateDegPerSec, 0.1), 0.5 },
+                    { TEXT("Attended"),
+                      FString::Printf(TEXT("%.1f s"), Attended),
+                      FString::Printf(TEXT(">= %.1f s"), S.AttendedMinSec),
+                      AttendedColour, true,
+                      Attended / FMath::Max(2.0 * S.AttendedMinSec, 0.1), 0.5 },
                 };
 
                 for (int32 Index = 0; Index < Rows.Num(); ++Index)
                 {
                     const FPanelRow& Row = Rows[Index];
                     const double RowY = Y + 6.0 + RowHeight * (Index + 1);
-                    const FLinearColor Colour = Row.bPass ? PassColor : FailColor;
 
-                    P.Fill(FVector2D(X + 10.0, RowY + FontSize * 0.35), FVector2D(FontSize * 0.9, FontSize * 0.9), Colour);
+                    P.Fill(FVector2D(X + 10.0, RowY + FontSize * 0.35), FVector2D(FontSize * 0.9, FontSize * 0.9), Row.Colour);
                     P.Text(FVector2D(X + 28.0, RowY), Row.Label, NeutralColor);
-                    P.Text(FVector2D(X + 28.0 + FontSize * 8.5, RowY), Row.Value, Colour);
+                    P.Text(FVector2D(X + 28.0 + FontSize * 8.5, RowY), Row.Value, Row.Colour);
                     P.Text(FVector2D(X + 28.0 + FontSize * 15.5, RowY), Row.Limit, NeutralColor);
 
                     if (Row.bBar)
@@ -325,7 +385,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                         const double BarH = FontSize * 0.8;
                         const double BarY = RowY + FontSize * 0.4;
                         P.Fill(FVector2D(BarX, BarY), FVector2D(BarW, BarH), FLinearColor(1.f, 1.f, 1.f, 0.12f));
-                        P.Fill(FVector2D(BarX, BarY), FVector2D(BarW * FMath::Clamp(Row.Fraction, 0.0, 1.0), BarH), Colour);
+                        P.Fill(FVector2D(BarX, BarY), FVector2D(BarW * FMath::Clamp(Row.Fraction, 0.0, 1.0), BarH), Row.Colour);
                         const double TickX = BarX + BarW * FMath::Clamp(Row.LimitFraction, 0.0, 1.0);
                         P.Line(FVector2D(TickX, BarY - 3.0), FVector2D(TickX, BarY + BarH + 3.0), NeutralColor, 2.f);
                     }
@@ -336,18 +396,78 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                 P.Text(FVector2D(X + 28.0, Y + 6.0 + RowHeight), TEXT("no sample yet"), NeutralColor);
             }
 
+            // Timeline strip: the last TimelineSeconds, now at the right edge.
+            // Counted episodes are solid, glances hollow, the open episode amber or green; a line marks OBSERVED.
+            if (bShowTimelines)
+            {
+                const double StripX = X + 10.0;
+                const double StripW = PanelWidth - 20.0;
+                const double StripY = Y + 6.0 + RowHeight * (RowCount + 1) + 4.0;
+                const double WindowStart = Now - TimelineSeconds;
+
+                P.Fill(FVector2D(StripX, StripY), FVector2D(StripW, TimelineHeight), FLinearColor(1.f, 1.f, 1.f, 0.06f));
+
+                auto TimeToX = [&](double T)
+                {
+                    return StripX + StripW * FMath::Clamp((T - WindowStart) / TimelineSeconds, 0.0, 1.0);
+                };
+
+                // Ticks every 5 s, counted back from now.
+                for (double Back = 0.0; Back <= TimelineSeconds + 1e-3; Back += 5.0)
+                {
+                    const double TickX = TimeToX(Now - Back);
+                    P.Line(FVector2D(TickX, StripY + TimelineHeight), FVector2D(TickX, StripY + TimelineHeight + 4.0), NeutralColor, 1.f);
+                }
+                P.Text(FVector2D(StripX, StripY + TimelineHeight + 4.0), FString::Printf(TEXT("-%.0f s"), TimelineSeconds), NeutralColor);
+                P.Text(FVector2D(StripX + StripW - FontSize * 2.0, StripY + TimelineHeight + 4.0), TEXT("now"), NeutralColor);
+
+                if (Tracker)
+                {
+                    for (const FEpisode& Episode : Tracker->GetEpisodes())
+                    {
+                        if (Episode.EndTime < WindowStart)
+                        {
+                            continue;
+                        }
+
+                        const double X0 = TimeToX(Episode.StartTime);
+                        const double X1 = FMath::Max(TimeToX(Episode.bOpen ? Now : Episode.EndTime), X0 + 2.0);
+                        const FVector2D BlockMin(X0, StripY + 3.0);
+                        const FVector2D BlockSize(X1 - X0, TimelineHeight - 6.0);
+
+                        if (Episode.bOpen)
+                        {
+                            P.Fill(BlockMin, BlockSize, Episode.bCounted ? PassColor : AmberColor);
+                        }
+                        else if (Episode.bCounted)
+                        {
+                            P.Fill(BlockMin, BlockSize, PassColor);
+                        }
+                        else
+                        {
+                            P.Rect(BlockMin, BlockMin + BlockSize, AmberColor, 1.f);
+                        }
+                    }
+
+                    if (State && State->bObserved && State->ObservedTime >= WindowStart)
+                    {
+                        const double ObsX = TimeToX(State->ObservedTime);
+                        P.Line(FVector2D(ObsX, StripY - 2.0), FVector2D(ObsX, StripY + TimelineHeight + 2.0), FLinearColor::White, 2.f);
+                    }
+                }
+            }
+
             Y += PanelHeight + 10.0;
         }
     }
 
     // ---- Steadiness gauge: sampled turn rate over the last few seconds ----
-    if (bShowTurnGauge && World)
+    if (bShowTurnGauge)
     {
         const FVector2D G0(PanelOrigin.X, Size.Y - GaugeBottomMargin - GaugeSize.Y);
         P.Fill(G0, GaugeSize, PanelColor);
 
         const TArray<FVector2D>& History = Obs->GetTurnRateHistoryRef();
-        const double Now = World->GetTimeSeconds();
         const double Top = FMath::Max(2.0 * S.MaxTurnRateDegPerSec, 1.0); // limit sits at half height
         const double Latest = History.Num() > 0 ? History.Last().Y : 0.0;
         const bool bSteadyNow = Latest <= S.MaxTurnRateDegPerSec;
@@ -381,6 +501,37 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
             }
         }
         P.Lines(Trace, bSteadyNow ? PassColor : FailColor, 1.5f);
+    }
+
+    // ---- Event log: the newest entries that pass the category filter ----
+    if (bShowEventLog && GaugeBottomMargin > FontSize * 3.0)
+    {
+        const double LineHeight = FontSize * 1.7;
+        const FVector2D L0(PanelOrigin.X, Size.Y - GaugeBottomMargin + 8.0);
+        const double LogHeight = GaugeBottomMargin - 16.0;
+        const int32 Fit = FMath::Max(1, FMath::Min(LogLines, FMath::FloorToInt((LogHeight - 8.0) / LineHeight)));
+
+        P.Fill(L0, FVector2D(FMath::Min(static_cast<double>(LogWidth), Size.X - 2.0 * PanelOrigin.X), LogHeight), PanelColor);
+
+        // Walk back from the newest entry, collecting up to Fit lines that are shown.
+        const TArray<FDemoLogEntry>& Log = Demo->GetLogRef();
+        TArray<const FDemoLogEntry*> Shown;
+        for (int32 Index = Log.Num() - 1; Index >= 0 && Shown.Num() < Fit; --Index)
+        {
+            if (Demo->IsLogCategoryShown(Log[Index].Category))
+            {
+                Shown.Add(&Log[Index]);
+            }
+        }
+
+        // Oldest of those at the top.
+        for (int32 Line = 0; Line < Shown.Num(); ++Line)
+        {
+            const FDemoLogEntry& Entry = *Shown[Shown.Num() - 1 - Line];
+            const FString Text = FString::Printf(TEXT("%s  %-8s %s"),
+                *UDemoSettingsSubsystem::FormatClock(Entry.Time), *UDemoSettingsSubsystem::CategoryName(Entry.Category), *Entry.Message);
+            P.Text(L0 + FVector2D(8.0, 4.0 + Line * LineHeight), Text, CategoryColour(Entry.Category));
+        }
     }
 
     return Layer + 1;

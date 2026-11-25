@@ -87,6 +87,10 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visuals|Look")
     FLinearColor FailColor = FLinearColor(0.95f, 0.20f, 0.15f);
 
+    /** Box outline while attended but the episode is still under the minimum (step 4). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visuals|Look")
+    FLinearColor AmberColor = FLinearColor(1.00f, 0.65f, 0.05f);
+
     /** Ring colour while the player is outside it. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Visuals|Look")
     FLinearColor IdleColor = FLinearColor(0.80f, 0.80f, 0.80f);

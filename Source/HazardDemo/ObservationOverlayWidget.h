@@ -6,6 +6,8 @@
 //   - edge arrows for stations that are off screen
 //   - a panel per station: six lamps, each value against its limit, and a bar with a tick at the limit
 //   - a steadiness gauge with the last few seconds of turn rate
+// Step 4 adds: amber for attended-but-not-yet-counted, an attended-time row with the OBSERVED badge,
+// a timeline strip of episodes under each panel, attended time in the station label, and the event log.
 // Positions are recomputed every frame from the player camera, using the same projection as the checks.
 // Pass and fail colours come from the latest observation sample.
 // Make a Widget Blueprint with this as its parent class (WBP_ObservationOverlay) and add it to the viewport.
@@ -45,6 +47,12 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
     bool bShowVariant = true;
 
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
+    bool bShowTimelines = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay")
+    bool bShowEventLog = true;
+
     // ---- Layout ----
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout")
@@ -66,6 +74,21 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "6", ClampMax = "24"))
     int32 FontSize = 10;
 
+    /** Seconds shown by each station's timeline strip. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "5"))
+    float TimelineSeconds = 30.f;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "10"))
+    float TimelineHeight = 22.f;
+
+    /** Width of the event log along the bottom of the screen. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "200"))
+    float LogWidth = 760.f;
+
+    /** Lines of the event log shown (the newest ones that pass the category filter). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "1", ClampMax = "30"))
+    int32 LogLines = 7;
+
     // ---- Colours ----
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
@@ -73,6 +96,10 @@ public:
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
     FLinearColor FailColor = FLinearColor(0.95f, 0.20f, 0.15f);
+
+    /** Attended, but the episode is still under the minimum (step 4). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
+    FLinearColor AmberColor = FLinearColor(1.00f, 0.65f, 0.05f);
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
     FLinearColor NeutralColor = FLinearColor(0.85f, 0.85f, 0.85f);

@@ -142,5 +142,8 @@ void UHazardSightLibrary::FlipAllVariants(const UObject* WorldContextObject)
         Station->SetVariant(Station->Variant == EHazardVariant::Hazardous
             ? EHazardVariant::Safe
             : EHazardVariant::Hazardous);
+
+        Demo->AddLog(EDemoLogCategory::Session, FString::Printf(TEXT("Station %s switched to %s"),
+            *Station->StationId.ToString(), *UEnum::GetDisplayValueAsText(Station->Variant).ToString()));
     }
 }

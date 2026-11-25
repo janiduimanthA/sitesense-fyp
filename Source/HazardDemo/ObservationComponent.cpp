@@ -9,6 +9,54 @@
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
+#include "HAL/IConsoleManager.h"
+
+namespace
+{
+    // Not called Deg: unity builds merge this file with the overlay, whose local Deg would then hide it (C4459).
+    const TCHAR* const DegreeSign = TEXT("°");
+
+    const TCHAR* const CheckNames[6] =
+    {
+        TEXT("In range"), TEXT("On screen"), TEXT("Near centre"), TEXT("Big enough"), TEXT("Not blocked"), TEXT("Steady")
+    };
+
+    bool CheckPassed(const FObsSample& S, int32 Index)
+    {
+        switch (Index)
+        {
+        case 0:  return S.bInRange;
+        case 1:  return S.bOnScreen;
+        case 2:  return S.bCentred;
+        case 3:  return S.bBigEnough;
+        case 4:  return S.bVisible;
+        default: return S.bSteady;
+        }
+    }
+
+    /** The numbers behind a check's result, e.g. "v 0.40 < 0.50". */
+    FString CheckDetail(const FObsSample& S, int32 Index, const FDetectionSettings& Set)
+    {
+        const bool bPass = CheckPassed(S, Index);
+        switch (Index)
+        {
+        case 0:
+            return FString::Printf(TEXT("%.1f m %s %.1f m"), S.DistanceCm / 100.f, bPass ? TEXT("<=") : TEXT(">"), S.RangeLimitCm / 100.f);
+        case 1:
+            return bPass ? FString(TEXT("on screen")) : FString(TEXT("off screen"));
+        case 2:
+            return FString::Printf(TEXT("theta %.1f%s %s %.1f%s"), S.ThetaDeg, DegreeSign, bPass ? TEXT("<=") : TEXT(">"), Set.CentreConeDeg, DegreeSign);
+        case 3:
+            return FString::Printf(TEXT("alpha %.1f%s %s %.1f%s"), S.AlphaDeg, DegreeSign, bPass ? TEXT(">=") : TEXT("<"), Set.MinSizeDeg, DegreeSign);
+        case 4:
+            return FString::Printf(TEXT("v %.2f %s %.2f"), S.VisibleShare, bPass ? TEXT(">=") : TEXT("<"), Set.MinVisibleShare);
+        default:
+            return FString::Printf(TEXT("%.0f%s/s %s %.0f%s/s"), S.TurnRateDegPerSec, DegreeSign, bPass ? TEXT("<=") : TEXT(">"), Set.MaxTurnRateDegPerSec, DegreeSign);
+        }
+    }
+}
 
 UObservationComponent::UObservationComponent()
 {
@@ -34,11 +82,47 @@ void UObservationComponent::BeginPlay()
     }
 }
 
+UDemoSettingsSubsystem* UObservationComponent::GetDemo() const
+{
+    UWorld* World = GetWorld();
+    return World ? World->GetSubsystem<UDemoSettingsSubsystem>() : nullptr;
+}
+
 void UObservationComponent::SetPaused(bool bInPaused)
 {
+    if (bInPaused == bPaused)
+    {
+        return;
+    }
+
     bPaused = bInPaused;
     TimeSinceSample = 0.f;
     PeakTurnRateSinceSample = 0.f;
+    LastRoundTime = -1.f; // the first sample after a pause stands for one nominal interval
+
+    UDemoSettingsSubsystem* Demo = GetDemo();
+
+    if (bPaused)
+    {
+        // End open episodes now, so the display and the log show them closed at once.
+        const FDetectionSettings Settings = Demo ? Demo->GetSettings() : FDetectionSettings();
+        for (TPair<FName, FEpisodeTracker>& Pair : Trackers)
+        {
+            TArray<FTimelineEvent> Events;
+            Pair.Value.Break(&Events);
+            LogTimelineEvents(Events, Latest.Find(Pair.Key), Pair.Key, Settings, Demo);
+        }
+    }
+    else
+    {
+        // Replay closes episodes at this marker too, so live and replay agree.
+        bNextIsFirstAfterPause = true;
+    }
+
+    if (Demo)
+    {
+        Demo->AddLog(EDemoLogCategory::Session, bPaused ? TEXT("Observation paused") : TEXT("Observation resumed"));
+    }
 }
 
 void UObservationComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -67,7 +151,7 @@ void UObservationComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
         return;
     }
 
-    const UDemoSettingsSubsystem* Demo = GetWorld() ? GetWorld()->GetSubsystem<UDemoSettingsSubsystem>() : nullptr;
+    const UDemoSettingsSubsystem* Demo = GetDemo();
     if (!Demo)
     {
         return;
@@ -88,8 +172,8 @@ void UObservationComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 void UObservationComponent::TakeSamples()
 {
     UWorld* World = GetWorld();
-    UDemoSettingsSubsystem* Demo = World ? World->GetSubsystem<UDemoSettingsSubsystem>() : nullptr;
-    if (!Demo || !Camera)
+    UDemoSettingsSubsystem* Demo = GetDemo();
+    if (!World || !Demo || !Camera)
     {
         return;
     }
@@ -114,12 +198,42 @@ void UObservationComponent::TakeSamples()
     const FDetectionSettings Settings = Demo->GetSettings();
     const float Now = World->GetTimeSeconds();
 
+    // The time this round stands for: since the previous round, capped at twice the nominal interval.
+    const float Nominal = 1.f / FMath::Max(Settings.SampleRateHz, 1.f);
+    const float RoundInterval = LastRoundTime < 0.f ? Nominal : FMath::Clamp(Now - LastRoundTime, 0.f, 2.f * Nominal);
+    LastRoundTime = Now;
+
+    const bool bFirstAfterPause = bNextIsFirstAfterPause;
+    bNextIsFirstAfterPause = false;
+
     for (const UHazardEvidenceComponent* Station : Demo->GetStations())
     {
+        const FName Id = Station->StationId;
+
         FSightTestResult Sight;
-        const FObsSample Sample = MeasureStation(Station, Settings, Demo->GetRangeLimitFor(Station), Now, Sight);
-        Latest.Add(Station->StationId, Sample);
-        LatestSight.Add(Station->StationId, MoveTemp(Sight));
+        FObsSample Sample = MeasureStation(Station, Settings, Demo->GetRangeLimitFor(Station), Now, Sight);
+        Sample.IntervalSec = RoundInterval;
+        Sample.RangeOverrideCm = Station->MaxDistanceOverride > 0.f ? Station->MaxDistanceOverride : 0.f;
+        Sample.bFirstAfterPause = bFirstAfterPause;
+
+        // Log the checks that flipped since this station's previous sample.
+        if (const FObsSample* Previous = Latest.Find(Id))
+        {
+            LogCheckFlips(*Previous, Sample, Settings, Demo);
+        }
+
+        // Episodes, attended time and the observed state.
+        FEpisodeTracker* Tracker = Trackers.Find(Id);
+        if (!Tracker)
+        {
+            Tracker = &Trackers.Add(Id, FEpisodeTracker(Id));
+        }
+        TArray<FTimelineEvent> Events;
+        Tracker->AddSample(Sample, Sample.bAttended, Settings, &Events);
+        LogTimelineEvents(Events, &Sample, Id, Settings, Demo);
+
+        Latest.Add(Id, Sample);
+        LatestSight.Add(Id, MoveTemp(Sight));
         History.Add(Sample);
     }
 
@@ -221,10 +335,78 @@ bool UObservationComponent::ProjectToViewport(const FVector& WorldPoint, FVector
     return UHazardSightLibrary::ProjectToViewport01(ViewLocation, ViewRotation, TanHalfHorizontalFov, ViewAspectRatio, WorldPoint, OutUV);
 }
 
+// ---------------------------------------------------------------------------
+// Logging
+// ---------------------------------------------------------------------------
+
+void UObservationComponent::LogCheckFlips(const FObsSample& Before, const FObsSample& After, const FDetectionSettings& Settings,
+    UDemoSettingsSubsystem* Demo) const
+{
+    if (!Demo || !bLogCheckFlips)
+    {
+        return;
+    }
+
+    for (int32 Index = 0; Index < 6; ++Index)
+    {
+        const bool bNow = CheckPassed(After, Index);
+        if (bNow != CheckPassed(Before, Index))
+        {
+            Demo->AddLog(EDemoLogCategory::Check, FString::Printf(TEXT("Station %s  %s -> %s  (%s)"),
+                *After.StationId.ToString(), CheckNames[Index], bNow ? TEXT("PASS") : TEXT("FAIL"), *CheckDetail(After, Index, Settings)));
+        }
+    }
+}
+
+void UObservationComponent::LogTimelineEvents(const TArray<FTimelineEvent>& Events, const FObsSample* Sample, FName StationId,
+    const FDetectionSettings& Settings, UDemoSettingsSubsystem* Demo) const
+{
+    if (!Demo)
+    {
+        return;
+    }
+
+    const FString Id = StationId.ToString();
+    for (const FTimelineEvent& Event : Events)
+    {
+        FString Message;
+        switch (Event.Kind)
+        {
+        case FTimelineEvent::EKind::EpisodeStarted:
+            Message = Sample
+                ? FString::Printf(TEXT("Station %s  episode started  (theta %.1f%s, alpha %.1f%s, v %.2f)"),
+                    *Id, Sample->ThetaDeg, DegreeSign, Sample->AlphaDeg, DegreeSign, Sample->VisibleShare)
+                : FString::Printf(TEXT("Station %s  episode started"), *Id);
+            break;
+        case FTimelineEvent::EKind::EpisodeCounted:
+            Message = FString::Printf(TEXT("Station %s  episode reached %.1f s and counts  (attended %.1f s)"),
+                *Id, Event.DurationSec, Event.AttendedSec);
+            break;
+        case FTimelineEvent::EKind::EpisodeEnded:
+            Message = FString::Printf(TEXT("Station %s  episode ended after %.1f s  (attended %.1f s over %d episodes)"),
+                *Id, Event.DurationSec, Event.AttendedSec, Event.EpisodeCount);
+            break;
+        case FTimelineEvent::EKind::GlanceEnded:
+            Message = FString::Printf(TEXT("Station %s  glance of %.1f s, under %.1f s, not counted"),
+                *Id, Event.DurationSec, Settings.EpisodeMinSec);
+            break;
+        case FTimelineEvent::EKind::Observed:
+            Message = FString::Printf(TEXT("Station %s  OBSERVED  (%.1f s attended over %d episodes)"),
+                *Id, Event.AttendedSec, Event.EpisodeCount);
+            break;
+        }
+        Demo->AddLog(EDemoLogCategory::Obs, Message);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Getters
+// ---------------------------------------------------------------------------
+
 TArray<FObsSample> UObservationComponent::GetLatestSamples() const
 {
     TArray<FObsSample> Out;
-    const UDemoSettingsSubsystem* Demo = GetWorld() ? GetWorld()->GetSubsystem<UDemoSettingsSubsystem>() : nullptr;
+    const UDemoSettingsSubsystem* Demo = GetDemo();
     if (!Demo)
     {
         return Out;
@@ -260,18 +442,45 @@ bool UObservationComponent::GetLatestSight(FName StationId, FSightTestResult& Ou
     return false;
 }
 
+bool UObservationComponent::GetStationState(FName StationId, FStationObsState& OutState) const
+{
+    if (const FEpisodeTracker* Tracker = Trackers.Find(StationId))
+    {
+        OutState = Tracker->GetState();
+        return true;
+    }
+    return false;
+}
+
+TArray<FEpisode> UObservationComponent::GetEpisodes(FName StationId) const
+{
+    const FEpisodeTracker* Tracker = Trackers.Find(StationId);
+    return Tracker ? Tracker->GetEpisodes() : TArray<FEpisode>();
+}
+
 void UObservationComponent::ClearHistory()
 {
     History.Reset();
     Latest.Reset();
     LatestSight.Reset();
+    Trackers.Reset();
     TurnRateHistory.Reset();
     SampleRounds = 0;
+    LastRoundTime = -1.f;
+
+    if (UDemoSettingsSubsystem* Demo = GetDemo())
+    {
+        Demo->AddLog(EDemoLogCategory::Session, TEXT("Observation history cleared"));
+    }
 }
+
+// ---------------------------------------------------------------------------
+// Text readout (step 2)
+// ---------------------------------------------------------------------------
 
 FText UObservationComponent::BuildReadout() const
 {
-    const UDemoSettingsSubsystem* Demo = GetWorld() ? GetWorld()->GetSubsystem<UDemoSettingsSubsystem>() : nullptr;
+    const UDemoSettingsSubsystem* Demo = GetDemo();
     if (!Demo)
     {
         return FText::FromString(TEXT("No demo subsystem in this world."));
@@ -310,7 +519,96 @@ FText UObservationComponent::BuildReadout() const
             Sample->VisibleShare, S.MinVisibleShare, PassFail(Sample->bVisible));
         Out += FString::Printf(TEXT("  Steady      %7.0f d/s  <= %6.0f d/s    %s\n"),
             Sample->TurnRateDegPerSec, S.MaxTurnRateDegPerSec, PassFail(Sample->bSteady));
+
+        if (const FEpisodeTracker* Tracker = Trackers.Find(Station->StationId))
+        {
+            const FStationObsState& State = Tracker->GetState();
+            Out += FString::Printf(TEXT("  Attended    %7.2f s    >= %6.2f s      %s\n"),
+                State.AttendedSec, S.AttendedMinSec, State.bObserved ? TEXT("OBSERVED") : TEXT(""));
+        }
     }
 
     return FText::FromString(Out);
+}
+
+// ---------------------------------------------------------------------------
+// Replay check
+// ---------------------------------------------------------------------------
+
+FString UObservationComponent::VerifyAgainstReplay() const
+{
+    const UDemoSettingsSubsystem* Demo = GetDemo();
+    if (!Demo)
+    {
+        return TEXT("No demo subsystem in this world.");
+    }
+
+    const FDetectionSettings Settings = Demo->GetSettings();
+    const TMap<FName, FEpisodeTracker> Stored = HazardTimeline::Replay(History, Settings, /*bRecomputeChecks=*/ false);
+    const TMap<FName, FEpisodeTracker> Recomputed = HazardTimeline::Replay(History, Settings, /*bRecomputeChecks=*/ true);
+
+    auto Describe = [](const FStationObsState& S)
+    {
+        return FString::Printf(TEXT("attended %.2f s, %d episodes, %d glances, observed %s"),
+            S.AttendedSec, S.EpisodeCount, S.GlanceCount,
+            S.bObserved ? *UDemoSettingsSubsystem::FormatClock(S.ObservedTime) : TEXT("no"));
+    };
+
+    auto Matches = [](const FStationObsState& A, const FStationObsState& B)
+    {
+        return FMath::IsNearlyEqual(A.AttendedSec, B.AttendedSec, 1e-3f)
+            && A.EpisodeCount == B.EpisodeCount
+            && A.GlanceCount == B.GlanceCount
+            && A.bObserved == B.bObserved
+            && FMath::IsNearlyEqual(A.ObservedTime, B.ObservedTime, 1e-3f);
+    };
+
+    FString Out = FString::Printf(TEXT("Replay of %d stored samples\n"), History.Num());
+
+    TArray<FName> Ids;
+    Trackers.GetKeys(Ids);
+    Ids.Sort(FNameLexicalLess());
+
+    for (const FName& Id : Ids)
+    {
+        const FStationObsState& Live = Trackers[Id].GetState();
+        Out += FString::Printf(TEXT("Station %s live:        %s\n"), *Id.ToString(), *Describe(Live));
+
+        if (const FEpisodeTracker* FromStored = Stored.Find(Id))
+        {
+            Out += FString::Printf(TEXT("  stored verdicts:     %s  %s\n"), *Describe(FromStored->GetState()),
+                Matches(Live, FromStored->GetState()) ? TEXT("MATCH") : TEXT("DIFFERS"));
+        }
+        if (const FEpisodeTracker* FromRecomputed = Recomputed.Find(Id))
+        {
+            Out += FString::Printf(TEXT("  recomputed checks:   %s  %s\n"), *Describe(FromRecomputed->GetState()),
+                Matches(Live, FromRecomputed->GetState()) ? TEXT("MATCH") : TEXT("DIFFERS"));
+        }
+    }
+
+    Out += TEXT("Differences are expected only if settings changed during the session.");
+    return Out;
+}
+
+namespace
+{
+    FAutoConsoleCommandWithWorldAndArgs GHazardVerifyCommand(
+        TEXT("hd.Verify"),
+        TEXT("Rebuild every station's timeline from the stored raw samples and compare it with the live one"),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            APlayerController* Controller = World ? World->GetFirstPlayerController() : nullptr;
+            APawn* Pawn = Controller ? Controller->GetPawn() : nullptr;
+            const UObservationComponent* Observation = Pawn ? Pawn->FindComponentByClass<UObservationComponent>() : nullptr;
+
+            const FString Report = Observation
+                ? Observation->VerifyAgainstReplay()
+                : FString(TEXT("hd.Verify: no Observation component on the player pawn."));
+
+            UE_LOG(LogTemp, Display, TEXT("%s"), *Report);
+            if (GEngine)
+            {
+                GEngine->AddOnScreenDebugMessage(-1, 12.f, FColor::Cyan, Report);
+            }
+        }));
 }

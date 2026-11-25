@@ -191,10 +191,21 @@ void UStationVisualsComponent::TickComponent(float DeltaTime, ELevelTick TickTyp
         }
     }
 
-    // Evidence box outline: green when the latest sample was attended (all six checks passed).
+    // Evidence box outline: red when not attended, amber while the episode is under the minimum,
+    // green once it counts (step 4).
     if (bShowAll && bShowBoxOutline)
     {
-        const FLinearColor Colour = !bHasSample ? IdleColor : (Sample.bAttended ? PassColor : FailColor);
+        FLinearColor Colour = IdleColor;
+        FStationObsState State;
+        if (Obs && Obs->GetStationState(Ev->StationId, State))
+        {
+            switch (State.CurrentState)
+            {
+            case EAttendState::Counting: Colour = PassColor;  break;
+            case EAttendState::Building: Colour = AmberColor; break;
+            default:                     Colour = FailColor;  break;
+            }
+        }
         DrawDebugBox(World, Centre, Extent, Ev->GetComponentQuat(), Colour.ToFColor(true), false, -1.f, SDPG_World, 1.5f);
     }
 }

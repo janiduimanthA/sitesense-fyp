@@ -1,18 +1,21 @@
 // ObservationComponent.h
 // Lives on the player pawn. Samples the six observation checks for every hazard station
 // at the configured rate, keeps the raw history, and builds the step 2 text readout.
-// Step 3 adds per-point visibility results, a turn-rate history and per-station getters
-// for the level visuals and the on-screen overlay.
+// Step 3: per-point visibility results, a turn-rate history and per-station getters.
+// Step 4: episodes, attended time and the observed state per station (via FEpisodeTracker),
+// logging of check flips and episode events, and hd.Verify (live state against a replay of the raw history).
 
 #pragma once
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
 #include "HazardDemoTypes.h"
+#include "ObservationTimeline.h"
 #include "ObservationComponent.generated.h"
 
 class UCameraComponent;
 class UHazardEvidenceComponent;
+class UDemoSettingsSubsystem;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnObservationSampled);
 
@@ -36,12 +39,24 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Observation", meta = (ClampMin = "1"))
     float TurnRateHistorySeconds = 30.f;
 
-    /** Stops sampling, for example while a menu has focus, so menu time never counts as looking. */
+    /** Log each check flipping between pass and fail (category CHECK). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Observation")
+    bool bLogCheckFlips = true;
+
+    // ---- Control ----
+
+    /** Stops sampling, for example while a menu has focus, so menu time never counts as looking. Ends open episodes. */
     UFUNCTION(BlueprintCallable, Category = "Observation")
     void SetPaused(bool bInPaused);
 
     UFUNCTION(BlueprintPure, Category = "Observation")
     bool IsPaused() const { return bPaused; }
+
+    /** Clears samples, episodes and states, e.g. on session reset. */
+    UFUNCTION(BlueprintCallable, Category = "Observation")
+    void ClearHistory();
+
+    // ---- Samples ----
 
     /** The most recent sample of each station, in station order. */
     UFUNCTION(BlueprintCallable, Category = "Observation")
@@ -67,19 +82,34 @@ public:
     UFUNCTION(BlueprintPure, Category = "Observation")
     int32 GetHistoryCount() const { return History.Num(); }
 
-    /** Clears the history and latest samples, e.g. on session reset. */
+    // ---- Episodes and observed state (step 4) ----
+
+    /** Episodes, attended time and observed state of one station. False if it has not been sampled yet. */
     UFUNCTION(BlueprintCallable, Category = "Observation")
-    void ClearHistory();
+    bool GetStationState(FName StationId, FStationObsState& OutState) const;
+
+    /** Every episode of one station so far, oldest first, including glances and the open one. */
+    UFUNCTION(BlueprintCallable, Category = "Observation")
+    TArray<FEpisode> GetEpisodes(FName StationId) const;
+
+    /**
+     * Rebuilds every station's timeline from the stored raw samples and compares it with the live one:
+     * once with the stored verdicts, once recomputing the checks under the current settings.
+     */
+    UFUNCTION(BlueprintCallable, Category = "Observation")
+    FString VerifyAgainstReplay() const;
+
+    // ---- Text readout (step 2) ----
 
     /** Multi-line text for the step 2 panel: each check's value, limit and PASS/FAIL per station. */
     UFUNCTION(BlueprintPure, Category = "Observation")
     FText BuildReadout() const;
 
-    /** Every sample taken this session, oldest first. C++ only; the evaluator reads it in step 6. */
-    const TArray<FObsSample>& GetHistory() const { return History; }
+    // ---- C++ access without copies ----
 
-    /** The turn-rate history without a copy, for the overlay. */
+    const TArray<FObsSample>& GetHistory() const { return History; }
     const TArray<FVector2D>& GetTurnRateHistoryRef() const { return TurnRateHistory; }
+    const FEpisodeTracker* FindTracker(FName StationId) const { return Trackers.Find(StationId); }
 
     /** Fires after every sampling round; panels can refresh on it. */
     UPROPERTY(BlueprintAssignable, Category = "Observation")
@@ -90,7 +120,7 @@ protected:
     virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
-    /** Takes one sample of every station. */
+    /** Takes one sample of every station, updates the trackers and logs what changed. */
     void TakeSamples();
 
     /** Measures one station from the cached view. Also returns the per-point visibility result. */
@@ -100,9 +130,21 @@ private:
     /** Projects a world point through the cached camera view to 0..1 viewport coordinates. False if behind the camera. */
     bool ProjectToViewport(const FVector& WorldPoint, FVector2D& OutUV) const;
 
+    /** Logs each of the six checks whose result differs between two samples of one station. */
+    void LogCheckFlips(const FObsSample& Before, const FObsSample& After, const FDetectionSettings& Settings,
+        UDemoSettingsSubsystem* Demo) const;
+
+    /** Logs tracker events for one station. */
+    void LogTimelineEvents(const TArray<FTimelineEvent>& Events, const FObsSample* Sample, FName StationId,
+        const FDetectionSettings& Settings, UDemoSettingsSubsystem* Demo) const;
+
+    UDemoSettingsSubsystem* GetDemo() const;
+
     bool bPaused = false;
+    bool bNextIsFirstAfterPause = false;
     float TimeSinceSample = 0.f;
     float PeakTurnRateSinceSample = 0.f;
+    float LastRoundTime = -1.f;
     FQuat PreviousCameraQuat = FQuat::Identity;
     bool bHasPreviousQuat = false;
     int32 SampleRounds = 0;
@@ -115,6 +157,7 @@ private:
 
     TMap<FName, FObsSample> Latest;
     TMap<FName, FSightTestResult> LatestSight;
+    TMap<FName, FEpisodeTracker> Trackers;
     TArray<FObsSample> History;
     TArray<FVector2D> TurnRateHistory;
 };

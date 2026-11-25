@@ -2,6 +2,7 @@
 // Shared enums, the trace channel, settings and records for the hazard detection demo.
 // Step 2 adds FDetectionSettings and FObsSample.
 // Step 3 moves the trace channel into HazardSightChannel.h and adds per-point results to FSightTestResult.
+// Step 4 adds the sample interval, episodes, per-station state and the event log types.
 
 #pragma once
 
@@ -162,6 +163,18 @@ struct FObsSample
     UPROPERTY(BlueprintReadOnly, Category = "Observation")
     float RangeLimitCm = 0.f;
 
+    /** The station's own range override when sampled, cm; 0 when the global setting applied. Used when rescoring. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float RangeOverrideCm = 0.f;
+
+    /** The time this sample stands for: since the previous round, capped at twice the nominal interval. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float IntervalSec = 0.1f;
+
+    /** First sample after sampling was paused; replay ends any open episode here, exactly as live did. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    bool bFirstAfterPause = false;
+
     /** Angle between the camera's forward direction and the box centre, degrees. */
     UPROPERTY(BlueprintReadOnly, Category = "Observation")
     float ThetaDeg = 0.f;
@@ -218,4 +231,134 @@ struct FObsSample
     /** All six checks passed: an attended sample. */
     UPROPERTY(BlueprintReadOnly, Category = "Observation")
     bool bAttended = false;
+};
+
+// ---------------------------------------------------------------------------
+// Step 4: episodes, attended time and the observed state
+// ---------------------------------------------------------------------------
+
+/** What a station's latest sample means over time; drives the red / amber / green colours. */
+UENUM(BlueprintType)
+enum class EAttendState : uint8
+{
+    NotAttended UMETA(DisplayName = "Not attended"),
+    Building    UMETA(DisplayName = "Attended, episode still under the minimum"),
+    Counting    UMETA(DisplayName = "Attended, episode counted")
+};
+
+/** One unbroken run of attended samples for one station. */
+USTRUCT(BlueprintType)
+struct FEpisode
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    FName StationId;
+
+    /** Start of the first attended sample's interval, seconds of world time. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float StartTime = 0.f;
+
+    /** Time of the last attended sample. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float EndTime = 0.f;
+
+    /** Sum of the attended samples' intervals. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float DurationSec = 0.f;
+
+    /** Reached the episode minimum, so it adds to attended time. False for a glance. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    bool bCounted = false;
+
+    /** Still running. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    bool bOpen = false;
+};
+
+/** Everything known about how one station has been looked at so far. */
+USTRUCT(BlueprintType)
+struct FStationObsState
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    FName StationId;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    EAttendState CurrentState = EAttendState::NotAttended;
+
+    /** Total duration of counted episodes, including an open one once counted. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float AttendedSec = 0.f;
+
+    /** Duration of the open episode so far; 0 when none is open. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float OpenEpisodeSec = 0.f;
+
+    /** Counted episodes (a proxy for fixation count). */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    int32 EpisodeCount = 0;
+
+    /** Counted episodes after the first (a proxy for run count). */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    int32 Returns = 0;
+
+    /** Episodes that ended under the minimum. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    int32 GlanceCount = 0;
+
+    /** Start of the first counted episode; -1 if none yet. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float FirstEpisodeTime = -1.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float LongestEpisodeSec = 0.f;
+
+    /** Largest apparent size and smallest angle from centre reached in any sample. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float LargestAlphaDeg = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float SmallestThetaDeg = 180.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    bool bObserved = false;
+
+    /** When attended time first reached the limit; -1 if not yet. */
+    UPROPERTY(BlueprintReadOnly, Category = "Observation")
+    float ObservedTime = -1.f;
+};
+
+// ---------------------------------------------------------------------------
+// Step 4: the event log
+// ---------------------------------------------------------------------------
+
+UENUM(BlueprintType)
+enum class EDemoLogCategory : uint8
+{
+    Session,
+    Settings,
+    Check,
+    Obs,
+    Tablet,
+    Flag,
+    Eval,
+    Pattern
+};
+
+USTRUCT(BlueprintType)
+struct FDemoLogEntry
+{
+    GENERATED_BODY()
+
+    /** World time in seconds. */
+    UPROPERTY(BlueprintReadOnly, Category = "Log")
+    float Time = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Log")
+    EDemoLogCategory Category = EDemoLogCategory::Session;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Log")
+    FString Message;
 };
