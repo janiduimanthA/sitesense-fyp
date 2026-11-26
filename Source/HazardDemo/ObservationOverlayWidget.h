@@ -11,6 +11,7 @@
 // Step 5 adds the tablet UI (frame, zoom, flag counter, hold and cooldown rings, capture flash, refusal message),
 // which is drawn even when the demo visuals are hidden, because the student uses it; and, in presenter mode only,
 // a live framing card beside each station and flag ticks on the timeline strips.
+// Step 6 colours the flag ticks by outcome, shows the live pattern banner (presenter) and a practice-mode label.
 // Positions are recomputed every frame from the player camera, using the same projection as the checks.
 // Pass and fail colours come from the latest observation sample.
 // Make a Widget Blueprint with this as its parent class (WBP_ObservationOverlay) and add it to the viewport.
@@ -23,6 +24,7 @@
 
 class UObservationComponent;
 class UInspectionTabletComponent;
+class UScoringComponent;
 
 UCLASS()
 class HAZARDDEMO_API UObservationOverlayWidget : public UUserWidget
@@ -129,4 +131,5 @@ protected:
 private:
     const UObservationComponent* FindObservation() const;
     const UInspectionTabletComponent* FindTablet() const;
+    const UScoringComponent* FindScoring() const;
 };

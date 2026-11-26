@@ -9,6 +9,8 @@
 //   Hazard.ProjectCheck        compare ProjectToViewport01 with the engine's own projection (step 3)
 //   Hazard.Tablet ...          drive the inspection tablet in place of the mouse, and log its flags (step 5)
 //   Hazard.PawnCall Fn [Args]  call a Blueprint function or custom event on the player pawn (step 5)
+//   Hazard.Aim ...             turn the view to a station, a point or a yaw/pitch, in place of the mouse (step 6)
+//   Hazard.AutoCapture ...     capture at a fixed interval and classify each at once (step 6: pattern check)
 // Compiled out of shipping builds. Delete this file to remove them; nothing else depends on it.
 
 #include "CoreMinimal.h"
@@ -22,7 +24,9 @@
 #include "InspectionTabletComponent.h"
 #include "ObservationComponent.h"
 #include "StationVisualsComponent.h"
+#include "Blueprint/UserWidget.h"
 #include "Camera/CameraComponent.h"
+#include "Containers/Ticker.h"
 #include "Engine/Engine.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
@@ -34,6 +38,7 @@
 #include "Kismet/KismetRenderingLibrary.h"
 #include "Misc/StringOutputDevice.h"
 #include "Misc/Paths.h"
+#include "UObject/UObjectIterator.h"
 
 namespace HazardDemoDevCommands
 {
@@ -195,6 +200,197 @@ namespace HazardDemoDevCommands
     }
 
     /**
+     * Removes any open classification panel (WBP_Classify) and gives input back to the game,
+     * as the panel's Confirm button does after a successful classification.
+     */
+    static void CloseClassifyPanels(UWorld* World)
+    {
+        for (TObjectIterator<UUserWidget> It; It; ++It)
+        {
+            if (!It->HasAnyFlags(RF_ClassDefaultObject) && It->GetWorld() == World && It->GetClass()->GetName().StartsWith(TEXT("WBP_Classify")))
+            {
+                It->RemoveFromParent();
+            }
+        }
+        if (APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr)
+        {
+            PlayerController->SetInputMode(FInputModeGameOnly());
+            PlayerController->SetShowMouseCursor(false);
+        }
+    }
+
+    /** Turns the player's view so the camera looks at Target. */
+    static bool AimAt(UWorld* World, const FVector& Target)
+    {
+        APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
+        APawn* Pawn = PlayerController ? PlayerController->GetPawn() : nullptr;
+        const UCameraComponent* Camera = Pawn ? Pawn->FindComponentByClass<UCameraComponent>() : nullptr;
+        if (!Camera)
+        {
+            return false;
+        }
+        PlayerController->SetControlRotation((Target - Camera->GetComponentLocation()).Rotation());
+        return true;
+    }
+
+    /** The centre of a station's evidence box by ID, e.g. "A". */
+    static bool StationCentre(UWorld* World, const FString& Id, FVector& OutCentre)
+    {
+        const UDemoSettingsSubsystem* Demo = World ? World->GetSubsystem<UDemoSettingsSubsystem>() : nullptr;
+        if (Demo)
+        {
+            for (const UHazardEvidenceComponent* Station : Demo->GetStations())
+            {
+                if (Station->StationId.ToString().Equals(Id, ESearchCase::IgnoreCase))
+                {
+                    OutCentre = Station->GetComponentLocation();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Hazard.Aim StationId | Hazard.Aim X Y Z | Hazard.Aim yaw Yaw Pitch
+     * Turns the view, standing in for the mouse. The jump shows as one unsteady sample, like a fast flick.
+     */
+    static void Aim(const TArray<FString>& Args, UWorld* GivenWorld)
+    {
+        UWorld* World = FindPlayWorld(GivenWorld);
+        APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
+        if (!PlayerController || Args.Num() == 0)
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.Aim: needs a playing world and a target (StationId, X Y Z, or yaw Yaw Pitch)."));
+            return;
+        }
+
+        bool bOk = false;
+        if (Args[0].Equals(TEXT("yaw"), ESearchCase::IgnoreCase) && Args.Num() >= 3)
+        {
+            PlayerController->SetControlRotation(FRotator(FCString::Atof(*Args[2]), FCString::Atof(*Args[1]), 0.f));
+            bOk = true;
+        }
+        else if (Args.Num() >= 3)
+        {
+            bOk = AimAt(World, FVector(FCString::Atod(*Args[0]), FCString::Atod(*Args[1]), FCString::Atod(*Args[2])));
+        }
+        else
+        {
+            FVector Centre;
+            bOk = StationCentre(World, Args[0], Centre) && AimAt(World, Centre);
+        }
+
+        const FRotator Now = PlayerController->GetControlRotation();
+        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.Aim %s -> %s (yaw %.1f, pitch %.1f)"), *FString::Join(Args, TEXT(" ")),
+            bOk ? TEXT("done") : TEXT("unknown target"), Now.Yaw, Now.Pitch);
+    }
+
+    /** State of one Hazard.AutoCapture run, advanced every frame by the core ticker. */
+    struct FAutoCaptureRun
+    {
+        TWeakObjectPtr<UWorld> World;
+        TWeakObjectPtr<UInspectionTabletComponent> Tablet;
+        int32 Remaining = 0;
+        float Interval = 2.5f;
+        double NextTime = 0.0;
+        int32 TypeIndex = 0;
+        int32 ConsequenceIndex = 0;
+        FString AimStation;   // aim here just before each hold (a snap shot); empty keeps the current view
+        float AwayYaw = 0.f;  // with AimStation: look this way after each capture
+    };
+
+    /**
+     * Hazard.AutoCapture Count IntervalSec TypeIndex ConsequenceIndex [AimStation AwayYaw]
+     * Starts a steady hold every IntervalSec (raising the tablet first) and classifies each capture at once,
+     * closing the panel. With AimStation, turns to that station just before each hold and to AwayYaw after each capture.
+     */
+    static void AutoCapture(const TArray<FString>& Args, UWorld* GivenWorld)
+    {
+        UWorld* World = FindPlayWorld(GivenWorld);
+        APawn* Pawn = FindPawn(World);
+        UInspectionTabletComponent* Tablet = Pawn ? Pawn->FindComponentByClass<UInspectionTabletComponent>() : nullptr;
+        if (!Tablet || Args.Num() < 4)
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.AutoCapture Count IntervalSec TypeIndex ConsequenceIndex [AimStation AwayYaw] (needs a playing pawn)."));
+            return;
+        }
+
+        TSharedRef<FAutoCaptureRun> Run = MakeShared<FAutoCaptureRun>();
+        Run->World = World;
+        Run->Tablet = Tablet;
+        Run->Remaining = FCString::Atoi(*Args[0]);
+        Run->Interval = FCString::Atof(*Args[1]);
+        Run->TypeIndex = FCString::Atoi(*Args[2]);
+        Run->ConsequenceIndex = FCString::Atoi(*Args[3]);
+        Run->AimStation = Args.Num() > 4 ? Args[4] : FString();
+        Run->AwayYaw = Args.Num() > 5 ? FCString::Atof(*Args[5]) : 180.f;
+        Run->NextTime = World->GetTimeSeconds();
+
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Run](float) -> bool
+        {
+            UWorld* W = Run->World.Get();
+            UInspectionTabletComponent* T = Run->Tablet.Get();
+            if (!W || !T)
+            {
+                return false;
+            }
+
+            // A capture is waiting: look away if asked, then answer and close the panel.
+            if (T->GetPendingSlot() >= 0)
+            {
+                if (!Run->AimStation.IsEmpty())
+                {
+                    if (APlayerController* PlayerController = W->GetFirstPlayerController())
+                    {
+                        PlayerController->SetControlRotation(FRotator(0.f, Run->AwayYaw, 0.f));
+                    }
+                }
+                T->Classify(Run->TypeIndex, Run->ConsequenceIndex);
+                CloseClassifyPanels(W);
+                return true;
+            }
+
+            if (T->IsHolding())
+            {
+                return true;
+            }
+            if (Run->Remaining <= 0)
+            {
+                UE_LOG(LogHazardDemo, Display, TEXT("Hazard.AutoCapture finished"));
+                return false;
+            }
+            if (W->GetTimeSeconds() >= Run->NextTime)
+            {
+                FVector Centre;
+                if (!Run->AimStation.IsEmpty() && StationCentre(W, Run->AimStation, Centre))
+                {
+                    AimAt(W, Centre);
+                }
+                T->RaiseTablet();
+                T->BeginHold();
+                Run->NextTime += Run->Interval;
+                --Run->Remaining;
+            }
+            return true;
+        }));
+
+        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.AutoCapture: %d captures every %.2f s, type %d, consequence %d%s"),
+            Run->Remaining, Run->Interval, Run->TypeIndex, Run->ConsequenceIndex,
+            Run->AimStation.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(", snapping at %s"), *Run->AimStation));
+    }
+
+    static FAutoConsoleCommandWithWorldAndArgs AimCommand(
+        TEXT("Hazard.Aim"),
+        TEXT("Turns the view: Hazard.Aim StationId | Hazard.Aim X Y Z | Hazard.Aim yaw Yaw Pitch"),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&Aim));
+
+    static FAutoConsoleCommandWithWorldAndArgs AutoCaptureCommand(
+        TEXT("Hazard.AutoCapture"),
+        TEXT("Captures at a fixed interval and classifies each at once: Hazard.AutoCapture Count IntervalSec TypeIndex ConsequenceIndex [AimStation AwayYaw]"),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&AutoCapture));
+
+    /**
      * Hazard.Tablet raise | lower | zoom +1/-1 | hold | release | classify Type Consequence | delete Slot | submit
      *               | menu Name 0/1 | photo Slot | status
      * Calls the inspection tablet directly, standing in for the mouse buttons and wheel.
@@ -221,6 +417,10 @@ namespace HazardDemoDevCommands
         else if (Verb == TEXT("classify"))
         {
             const bool bOk = Tablet->Classify(IntArg(1, 0), IntArg(2, 0));
+            if (bOk)
+            {
+                CloseClassifyPanels(World);
+            }
             UE_LOG(LogHazardDemo, Display, TEXT("Hazard.Tablet classify -> %s"), bOk ? TEXT("true") : TEXT("false"));
         }
         else if (Verb == TEXT("delete"))

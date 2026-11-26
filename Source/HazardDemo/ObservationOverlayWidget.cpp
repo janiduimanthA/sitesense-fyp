@@ -6,6 +6,7 @@
 #include "HazardSightLibrary.h"
 #include "InspectionTabletComponent.h"
 #include "ObservationComponent.h"
+#include "ScoringComponent.h"
 #include "Brushes/SlateColorBrush.h"
 #include "Camera/CameraComponent.h"
 #include "Engine/World.h"
@@ -161,6 +162,12 @@ const UInspectionTabletComponent* UObservationOverlayWidget::FindTablet() const
     return Pawn ? Pawn->FindComponentByClass<UInspectionTabletComponent>() : nullptr;
 }
 
+const UScoringComponent* UObservationOverlayWidget::FindScoring() const
+{
+    const APawn* Pawn = GetOwningPlayerPawn();
+    return Pawn ? Pawn->FindComponentByClass<UScoringComponent>() : nullptr;
+}
+
 int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
     FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
@@ -191,6 +198,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
     const bool bDemo = Demo->GetShowVisuals();
     const UInspectionTabletComponent* Tablet = FindTablet();
     const bool bTabletUp = Tablet && Tablet->IsRaised();
+    const UScoringComponent* Scoring = FindScoring();
 
     // Red: not attended. Amber: attended, episode under the minimum. Green: attended, episode counted.
     auto StateColour = [this](const FStationObsState* State)
@@ -549,7 +557,14 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                         }
 
                         const double FlagX = TimeToX(Flag.Time);
-                        const FLinearColor Colour = Flag.bDeleted ? FLinearColor(0.45f, 0.45f, 0.45f) : (bOnThis ? FlagColor : NeutralColor);
+                        FLinearColor Colour = Flag.bDeleted ? FLinearColor(0.45f, 0.45f, 0.45f) : (bOnThis ? FlagColor : NeutralColor);
+
+                        // Step 6: once judged (live in presenter view), the tick takes its outcome's colour.
+                        FFlagResult Judged;
+                        if (Scoring && !Flag.bDeleted && Scoring->GetFlagResult(Flag.Number - 1, Judged) && Judged.Outcome != EFlagOutcome::Pending)
+                        {
+                            Colour = UScoringComponent::OutcomeColour(Judged.Outcome);
+                        }
 
                         if (bOnThis)
                         {
@@ -717,6 +732,24 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         else if (Tablet->IsSubmitted())
         {
             P.TextCentred(FVector2D(Mid.X, Size.Y * 0.06 + 8.0), TEXT("REPORT SUBMITTED"), PassColor);
+        }
+    }
+
+    // ---- Step 6: practice label (student and presenter) and the live pattern banner (presenter) ----
+    if (Scoring)
+    {
+        const double LineY = Size.Y * 0.06 + 8.0 + FontSize * 2.2;
+        if (Scoring->bPracticeMode)
+        {
+            P.TextCentred(FVector2D(Mid.X, LineY), TEXT("PRACTICE MODE: verdicts shown at once"), AmberColor);
+        }
+        if (bDemo && Scoring->IsPatternRaised())
+        {
+            if (const FEvaluationResult* Latest = Scoring->GetLatestResult())
+            {
+                P.TextCentred(FVector2D(Mid.X, LineY + FontSize * 2.0),
+                    FString::Printf(TEXT("PATTERN: %s"), *Latest->Pattern.Description), FLinearColor(1.f, 0.55f, 0.2f));
+            }
         }
     }
 

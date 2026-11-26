@@ -473,3 +473,277 @@ struct FFlagRecord
     UPROPERTY(BlueprintReadOnly, Transient, Category = "Flag")
     TObjectPtr<UTextureRenderTarget2D> Photo;
 };
+
+// ---------------------------------------------------------------------------
+// Step 6: evaluation
+// ---------------------------------------------------------------------------
+
+UENUM(BlueprintType)
+enum class EFlagOutcome : uint8
+{
+    Pending          UMETA(DisplayName = "Pending"),
+    Deleted          UMETA(DisplayName = "Deleted"),
+    Unframed         UMETA(DisplayName = "Unframed flag"),
+    VerifiedHit      UMETA(DisplayName = "Verified hit"),
+    MisclassifiedHit UMETA(DisplayName = "Misclassified hit"),
+    UnsupportedHit   UMETA(DisplayName = "Unsupported hit"),
+    FalseAlarm       UMETA(DisplayName = "False alarm")
+};
+
+UENUM(BlueprintType)
+enum class EStationOutcome : uint8
+{
+    VerifiedHit      UMETA(DisplayName = "Verified hit"),
+    MisclassifiedHit UMETA(DisplayName = "Misclassified hit"),
+    UnsupportedHit   UMETA(DisplayName = "Unsupported hit"),
+    SeenNotFlagged   UMETA(DisplayName = "Seen, not flagged"),
+    NeverSeen        UMETA(DisplayName = "Never seen"),
+    FalseAlarm       UMETA(DisplayName = "False alarm"),
+    CorrectRejection UMETA(DisplayName = "Correct rejection"),
+    NotInspected     UMETA(DisplayName = "Not inspected")
+};
+
+/** Whether a reason line passed, failed, or just informs. */
+UENUM(BlueprintType)
+enum class EReasonMark : uint8
+{
+    Info,
+    Pass,
+    Fail
+};
+
+/** One line of an explanation, e.g. Label "Evidence", Text "1.6 s attended before the hold >= 1.0 s". */
+USTRUCT(BlueprintType)
+struct FReasonLine
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FString Label;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FString Text;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    EReasonMark Mark = EReasonMark::Info;
+};
+
+/** The answer key for one station: what the evaluator compares flags against. */
+USTRUCT(BlueprintType)
+struct FStationTruth
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FName StationId;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    EHazardVariant Variant = EHazardVariant::Hazardous;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    EHazardType TrueType = EHazardType::FallingObject;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    EHazardConsequence TrueConsequence = EHazardConsequence::HeadStrike;
+};
+
+USTRUCT(BlueprintType)
+struct FFlagResult
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 Number = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float Time = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    EFlagOutcome Outcome = EFlagOutcome::Pending;
+
+    /** Target under the evaluation's settings; None when unframed. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FName TargetStation;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bAmbiguous = false;
+
+    /** The target had already been reported by an earlier flag. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bDuplicate = false;
+
+    /** The target's framing score F. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float Score = 0.f;
+
+    /** Attended time on the target before the hold began, recomputed from the raw samples. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float EvidenceSec = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bSupported = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bTypeCorrect = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bConsequenceCorrect = false;
+
+    /** One line, e.g. "Verified hit: saw it and knew what it was". */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FString Summary;
+
+    /** The full chain: framing, target, evidence, variant, type, consequence, outcome. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    TArray<FReasonLine> Reasons;
+};
+
+USTRUCT(BlueprintType)
+struct FStationResult
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FName StationId;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    EHazardVariant Variant = EHazardVariant::Hazardous;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    EStationOutcome Outcome = EStationOutcome::NeverSeen;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float AttendedSec = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bObserved = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float ObservedTime = -1.f;
+
+    /** Judged (not deleted) flags that resolved to this station. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 FlagCount = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FString Reason;
+};
+
+USTRUCT(BlueprintType)
+struct FPatternResult
+{
+    GENERATED_BODY()
+
+    /** 4 consecutive captures with all 3 gaps within 20% of their mean. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bRegularSpacing = false;
+
+    /** First capture number of the tightest regular run, 0 if none. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 RegularRunStart = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float MeanGapSec = 0.f;
+
+    /** Largest gap deviation in that run, as a share of its mean gap. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float MaxDeviationShare = 0.f;
+
+    /** 3 or more captures without evidence on their target. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bWithoutEvidence = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 WithoutEvidenceCount = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bRaised = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FString Description;
+};
+
+USTRUCT(BlueprintType)
+struct FEvaluationResult
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FString RuleVersion;
+
+    /** "Demo defaults", or "Custom: ..." listing every setting that differs from the defaults. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FString SettingsLabel;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FDetectionSettings Settings;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float EvaluatedAt = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    bool bPractice = false;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    TArray<FFlagResult> Flags;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    TArray<FStationResult> Stations;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 HazardousCount = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 SafeCount = 0;
+
+    /** Hazardous stations with a verified or misclassified hit. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 HitCount = 0;
+
+    /** Safe stations with at least one flag. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 FalseAlarmStations = 0;
+
+    /** Every false-alarm flag, duplicates included. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 FalseAlarmFlags = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 VerifiedCount = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    int32 MisclassifiedCount = 0;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float HitRate = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float FalseAlarmRate = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float DPrime = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float Criterion = 0.f;
+
+    /** d' over observed stations only. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float RecognitionDPrime = 0.f;
+
+    /** Observed stations / all stations. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float SearchCoverage = 0.f;
+
+    /** Verified / (verified + misclassified) stations; -1 when there are none. */
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float ClassificationAccuracy = -1.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float Grade = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    float MaxGrade = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Evaluation")
+    FPatternResult Pattern;
+};
