@@ -258,7 +258,9 @@ int32 URescorePanelWidget::NativePaint(const FPaintArgs& Args, const FGeometry& 
     const FLinearColor Amber(1.00f, 0.65f, 0.05f);
     const FLinearColor Highlight(1.00f, 0.65f, 0.05f, 0.14f);
 
-    const double CharW = FontSize * 0.6;
+    // Changed from the guide's 0.6: the mono font's real advance is 0.8 units per point (see FDemoPainter::TextWidth).
+    // With 0.6, longer labels ran into the next column and the Why text ran past the panel's right edge.
+    const double CharW = FontSize * 0.8;
     const double LineH = FontSize * 1.75;
     const double Pad = 14.0;
 

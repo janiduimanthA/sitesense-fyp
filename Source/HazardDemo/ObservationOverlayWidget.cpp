@@ -300,7 +300,8 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                     const bool bEvidence = Evidence >= S.AttendedMinSec - 1e-3f;
 
                     const double LineHeight = FontSize * 1.7;
-                    const FVector2D CardSize(FontSize * 21.0, LineHeight * 4.0 + 8.0);
+                    // Step 8 tuning: 21 -> 25 font sizes wide, to hold "size 0.82  ctr 0.98  (A 12.3%)" at the real glyph width.
+                    const FVector2D CardSize(FontSize * 25.0, LineHeight * 4.0 + 8.0);
                     const FVector2D CardPos(FMath::Min(ClampedMax.X + 10.0, Size.X - CardSize.X - 8.0), FMath::Max(ClampedMin.Y, 8.0));
 
                     P.Fill(CardPos, CardSize, PanelColor);
@@ -374,8 +375,10 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
             P.Text(FVector2D(X + 8.0, Y + 6.0), Title, StateColour(State));
             if (State && State->bObserved)
             {
-                P.Text(FVector2D(X + PanelWidth - FontSize * 17.0, Y + 6.0),
-                    FString::Printf(TEXT("OBSERVED %s"), *UDemoSettingsSubsystem::FormatClock(State->ObservedTime)), PassColor);
+                // Step 8 tuning: right-aligned by its real width (was PanelWidth - FontSize * 17), so it no longer
+                // runs into a long title such as "Station A  (Hazardous)   episode 12.3 s".
+                const FString Badge = FString::Printf(TEXT("OBSERVED %s"), *UDemoSettingsSubsystem::FormatClock(State->ObservedTime));
+                P.Text(FVector2D(X + PanelWidth - P.TextWidth(Badge) - 8.0, Y + 6.0), Badge, PassColor);
             }
 
             if (bHas)
@@ -428,7 +431,8 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
 
                     P.Fill(FVector2D(X + 10.0, RowY + FontSize * 0.35), FVector2D(FontSize * 0.9, FontSize * 0.9), Row.Colour);
                     P.Text(FVector2D(X + 28.0, RowY), Row.Label, NeutralColor);
-                    P.Text(FVector2D(X + 28.0 + FontSize * 8.5, RowY), Row.Value, Row.Colour);
+                    // Step 8 tuning: value column 8.5 -> 9.5 font sizes; "Near centre" and "Not blocked" are 8.8 wide.
+                    P.Text(FVector2D(X + 28.0 + FontSize * 9.5, RowY), Row.Value, Row.Colour);
                     P.Text(FVector2D(X + 28.0 + FontSize * 15.5, RowY), Row.Limit, NeutralColor);
 
                     if (Row.bBar)
@@ -607,7 +611,11 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         const double LogHeight = GaugeBottomMargin - 16.0;
         const int32 Fit = FMath::Max(1, FMath::Min(LogLines, FMath::FloorToInt((LogHeight - 8.0) / LineHeight)));
 
-        P.Fill(L0, FVector2D(FMath::Min(static_cast<double>(LogWidth), Size.X - 2.0 * PanelOrigin.X), LogHeight), PanelColor);
+        const double LogBoxWidth = FMath::Min(static_cast<double>(LogWidth), Size.X - 2.0 * PanelOrigin.X);
+        P.Fill(L0, FVector2D(LogBoxWidth, LogHeight), PanelColor);
+
+        // Step 8 tuning: long lines (rescore, evaluation) are cut to the box instead of running across the view.
+        const int32 LogChars = FMath::Max(10, FMath::FloorToInt((LogBoxWidth - 16.0) / P.TextWidth(TEXT("0"))));
 
         // Walk back from the newest entry, collecting up to Fit lines that are shown.
         const TArray<FDemoLogEntry>& Log = Demo->GetLogRef();
@@ -626,7 +634,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
             const FDemoLogEntry& Entry = *Shown[Shown.Num() - 1 - Line];
             const FString Text = FString::Printf(TEXT("%s  %-8s %s"),
                 *UDemoSettingsSubsystem::FormatClock(Entry.Time), *UDemoSettingsSubsystem::CategoryName(Entry.Category), *Entry.Message);
-            P.Text(L0 + FVector2D(8.0, 4.0 + Line * LineHeight), Text, CategoryColour(Entry.Category));
+            P.Text(L0 + FVector2D(8.0, 4.0 + Line * LineHeight), FOverlayPainter::Fit(Text, LogChars), CategoryColour(Entry.Category));
         }
     }
 

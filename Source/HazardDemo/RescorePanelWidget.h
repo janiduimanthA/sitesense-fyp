@@ -90,7 +90,9 @@ public:
     void SetComparison(const FRescoreComparison& InComparison);
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rescore", meta = (ClampMin = "8", ClampMax = "24"))
-    int32 FontSize = 13;
+    // Step 8 tuning: 13 -> 11. The project UI scale is now 1.3, so this draws at 14.3 (was 13), and the Why column
+    // keeps ~46 characters in the space left of the settings panel.
+    int32 FontSize = 11;
 
     /** Screen width kept free on the right for the settings panel. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Rescore")

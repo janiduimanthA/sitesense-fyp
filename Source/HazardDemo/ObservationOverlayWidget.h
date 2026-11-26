@@ -74,10 +74,10 @@ public:
     FVector2D PanelOrigin = FVector2D(16.0, 16.0);
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "300"))
-    float PanelWidth = 420.f;
+    float PanelWidth = 480.f; // Step 8 tuning: 420 -> 480, room for the title and the OBSERVED badge
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout")
-    FVector2D GaugeSize = FVector2D(320.0, 96.0);
+    FVector2D GaugeSize = FVector2D(360.0, 96.0); // Step 8 tuning: 320 -> 360, the title line is ~41 characters
 
     /** Space left below the gauge; the event log goes there in step 4. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "0"))

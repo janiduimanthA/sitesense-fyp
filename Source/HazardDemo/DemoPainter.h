@@ -20,7 +20,9 @@ struct FDemoPainter
     static FVector2f F(const FVector2D& V) { return FVector2f(static_cast<float>(V.X), static_cast<float>(V.Y)); }
 
     /** Approximate width of a string in the (monospaced) font. */
-    double TextWidth(const FString& String) const { return String.Len() * static_cast<double>(Font.Size) * 0.6; }
+    // Changed from the guide's 0.6: Slate font sizes are points (96/72 px per point), so a mono glyph's 0.6 em
+    // advance is 0.6 * 4/3 = 0.8 units per point of size. With 0.6, centred text sat off-centre and boxes were short.
+    double TextWidth(const FString& String) const { return String.Len() * static_cast<double>(Font.Size) * 0.8; }
 
     void Lines(const TArray<FVector2f>& Points, const FLinearColor& Colour, float Thickness) const
     {
