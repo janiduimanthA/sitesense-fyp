@@ -10,6 +10,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "HazardDemo.h"
 #include "InspectionTabletComponent.h"
+#include "PresenterComponent.h"
 
 AHazardDemoCharacter::AHazardDemoCharacter()
 {
@@ -82,6 +83,15 @@ void AHazardDemoCharacter::LookInput(const FInputActionValue& Value)
 {
 	// get the Vector2D look axis
 	FVector2D LookAxisVector = Value.Get<FVector2D>();
+
+	// Hazard demo step 7: in observer view the mouse orbits the observer camera instead.
+	if (UPresenterComponent* Presenter = FindComponentByClass<UPresenterComponent>())
+	{
+		if (Presenter->ConsumeLookInput(LookAxisVector))
+		{
+			return; // observer view: the mouse orbits the observer camera instead
+		}
+	}
 
 	// Hazard demo step 5: steady aim when zoomed, so the same mouse movement covers the same share of the screen.
 	if (const UInspectionTabletComponent* Tablet = FindComponentByClass<UInspectionTabletComponent>())

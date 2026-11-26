@@ -4,6 +4,7 @@
 // Step 2: the detection settings, a change event and the hd.* console commands.
 // Step 3: one switch that shows or hides every visual.
 // Step 4: the event log (entries, display filter, CSV export) and logging of settings changes.
+// Step 7: edit sessions (a slider drag logs one line, not dozens), presets, GetSettingByName and hd.Preset.
 
 #pragma once
 
@@ -57,9 +58,36 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Hazard Demo|Settings")
     bool SetSettingByName(FName Name, float Value);
 
+    /** Reads one setting by its field name. False if the name is unknown. */
+    UFUNCTION(BlueprintCallable, Category = "Hazard Demo|Settings")
+    bool GetSettingByName(FName Name, float& OutValue) const;
+
     /** Every setting as "Name = value" lines. */
     UFUNCTION(BlueprintPure, Category = "Hazard Demo|Settings")
     FString DescribeSettings() const;
+
+    /** "Demo defaults", "Preset Strict" or "Custom (3 changed)". */
+    UFUNCTION(BlueprintPure, Category = "Hazard Demo|Settings")
+    FString DescribeSettingsShort() const;
+
+    // ---- Presets and edit sessions (step 7) ----
+
+    /** Applies a preset from DetectionPresets by Id, e.g. "Strict". Logs the preset and each changed value. */
+    UFUNCTION(BlueprintCallable, Category = "Hazard Demo|Settings")
+    bool ApplyPreset(FName PresetId);
+
+    /**
+     * Starts an edit session, e.g. when a slider is grabbed. Changes still apply and broadcast at once,
+     * so rings move live, but nothing is logged until EndSettingsEdit, which logs the net change once.
+     */
+    UFUNCTION(BlueprintCallable, Category = "Hazard Demo|Settings")
+    void BeginSettingsEdit();
+
+    UFUNCTION(BlueprintCallable, Category = "Hazard Demo|Settings")
+    void EndSettingsEdit();
+
+    UFUNCTION(BlueprintPure, Category = "Hazard Demo|Settings")
+    bool IsEditingSettings() const { return EditDepth > 0; }
 
     /** The range limit for a station: its own override if set, otherwise the global setting. */
     UFUNCTION(BlueprintPure, Category = "Hazard Demo|Settings")
@@ -120,8 +148,14 @@ public:
     static constexpr int32 MaxLogEntries = 20000;
 
 private:
-    /** Applies new settings, logs each changed field and broadcasts the change. */
+    /** Applies new settings, logs each changed field (unless an edit session is open) and broadcasts the change. */
     void ApplySettings(const FDetectionSettings& NewSettings);
+
+    /** One SETTINGS line per field that differs, e.g. "MinSizeDeg 8 -> 12". */
+    void LogSettingsDiff(const FDetectionSettings& Before, const FDetectionSettings& After);
+
+    int32 EditDepth = 0;
+    FDetectionSettings EditStart;
 
     bool bShowVisuals = true;
     uint32 LogShownMask = 0xFFFFFFFF;

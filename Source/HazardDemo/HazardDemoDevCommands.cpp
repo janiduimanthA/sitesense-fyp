@@ -8,7 +8,8 @@
 //   Hazard.Rings               log each station's range and size ring radii (step 3)
 //   Hazard.ProjectCheck        compare ProjectToViewport01 with the engine's own projection (step 3)
 //   Hazard.Tablet ...          drive the inspection tablet in place of the mouse, and log its flags (step 5)
-//   Hazard.PawnCall Fn [Args]  call a Blueprint function or custom event on the player pawn (step 5)
+//   Hazard.PawnCall Fn [Args]  call a Blueprint function or custom event on the player pawn (step 5);
+//                              Component.Fn calls it on one of the pawn's components (step 7)
 //   Hazard.Aim ...             turn the view to a station, a point or a yaw/pitch, in place of the mouse (step 6)
 //   Hazard.AutoCapture ...     capture at a fixed interval and classify each at once (step 6: pattern check)
 // Compiled out of shipping builds. Delete this file to remove them; nothing else depends on it.
@@ -464,6 +465,7 @@ namespace HazardDemoDevCommands
     /**
      * Hazard.PawnCall FunctionName [Args...]
      * Calls a Blueprint function or custom event (no output) on the player pawn, e.g. the handler a key would run.
+     * Component.Function calls it on the pawn's component of that name instead (step 7: Presenter.TogglePracticeMode).
      */
     static void PawnCall(const TArray<FString>& Args, UWorld* GivenWorld)
     {
@@ -473,9 +475,33 @@ namespace HazardDemoDevCommands
             UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.PawnCall: needs a function name and a playing pawn."));
             return;
         }
+
+        UObject* Target = Pawn;
+        TArray<FString> CallArgs = Args;
+        FString ComponentName;
+        FString FunctionName;
+        if (Args[0].Split(TEXT("."), &ComponentName, &FunctionName))
+        {
+            Target = nullptr;
+            for (UActorComponent* Component : Pawn->GetComponents())
+            {
+                if (Component && Component->GetName() == ComponentName)
+                {
+                    Target = Component;
+                    break;
+                }
+            }
+            if (!Target)
+            {
+                UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.PawnCall: %s has no component named %s."), *Pawn->GetName(), *ComponentName);
+                return;
+            }
+            CallArgs[0] = FunctionName;
+        }
+
         FStringOutputDevice Output;
-        const bool bOk = Pawn->CallFunctionByNameWithArguments(*FString::Join(Args, TEXT(" ")), Output, nullptr, /*bForceCallWithNonExec=*/ true);
-        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.PawnCall %s on %s -> %s %s"), *Args[0], *Pawn->GetName(),
+        const bool bOk = Target->CallFunctionByNameWithArguments(*FString::Join(CallArgs, TEXT(" ")), Output, nullptr, /*bForceCallWithNonExec=*/ true);
+        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.PawnCall %s on %s -> %s %s"), *Args[0], *Target->GetName(),
             bOk ? TEXT("called") : TEXT("not found"), *Output);
     }
 
@@ -486,7 +512,7 @@ namespace HazardDemoDevCommands
 
     static FAutoConsoleCommandWithWorldAndArgs PawnCallCommand(
         TEXT("Hazard.PawnCall"),
-        TEXT("Calls a Blueprint function or custom event on the player pawn. Usage: Hazard.PawnCall FunctionName [Args...]"),
+        TEXT("Calls a Blueprint function or custom event on the player pawn. Usage: Hazard.PawnCall [Component.]FunctionName [Args...]"),
         FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&PawnCall));
 
     static void Rings(UWorld* GivenWorld)

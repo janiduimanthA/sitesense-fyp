@@ -12,6 +12,9 @@
 // which is drawn even when the demo visuals are hidden, because the student uses it; and, in presenter mode only,
 // a live framing card beside each station and flag ticks on the timeline strips.
 // Step 6 colours the flag ticks by outcome, shows the live pattern banner (presenter) and a practice-mode label.
+// Step 7: in observer view, the player's view moves into an inset (with the markers and tablet UI drawn on it),
+// and labels mark the stations and the player in the orbit camera's view. Lamps are judged against the limits on
+// screen now, so a moved slider turns them at once even while sampling is paused. The painter is in DemoPainter.h.
 // Positions are recomputed every frame from the player camera, using the same projection as the checks.
 // Pass and fail colours come from the latest observation sample.
 // Make a Widget Blueprint with this as its parent class (WBP_ObservationOverlay) and add it to the viewport.
@@ -20,11 +23,13 @@
 
 #include "CoreMinimal.h"
 #include "Blueprint/UserWidget.h"
+#include "Styling/SlateBrush.h"
 #include "ObservationOverlayWidget.generated.h"
 
 class UObservationComponent;
 class UInspectionTabletComponent;
 class UScoringComponent;
+class UPresenterComponent;
 
 UCLASS()
 class HAZARDDEMO_API UObservationOverlayWidget : public UUserWidget
@@ -99,6 +104,14 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "1", ClampMax = "30"))
     int32 LogLines = 7;
 
+    /** Observer view (step 7): the inset's width as a share of the screen width. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "0.1", ClampMax = "0.8"))
+    float InsetWidthShare = 0.3f;
+
+    /** Observer view (step 7): gap between the inset and the screen's bottom-right corner. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Layout", meta = (ClampMin = "0"))
+    float InsetMargin = 16.f;
+
     // ---- Colours ----
 
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Overlay|Colours")
@@ -132,4 +145,8 @@ private:
     const UObservationComponent* FindObservation() const;
     const UInspectionTabletComponent* FindTablet() const;
     const UScoringComponent* FindScoring() const;
+    const UPresenterComponent* FindPresenter() const;
+
+    /** Holds the observer inset's render target while painting; must outlive the paint pass, hence a member. */
+    mutable FSlateBrush InsetBrush;
 };

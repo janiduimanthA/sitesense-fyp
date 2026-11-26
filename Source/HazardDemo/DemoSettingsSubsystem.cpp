@@ -1,6 +1,7 @@
 // DemoSettingsSubsystem.cpp
 
 #include "DemoSettingsSubsystem.h"
+#include "DetectionPresets.h"
 #include "HazardEvidenceComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -81,21 +82,75 @@ TArray<UHazardEvidenceComponent*> UDemoSettingsSubsystem::GetStations() const
 // Settings
 // ---------------------------------------------------------------------------
 
-void UDemoSettingsSubsystem::ApplySettings(const FDetectionSettings& NewSettings)
+void UDemoSettingsSubsystem::LogSettingsDiff(const FDetectionSettings& Before, const FDetectionSettings& After)
 {
-    // Log every field that changed, e.g. "MinSizeDeg 8 -> 12".
+    // One line per field that changed, e.g. "MinSizeDeg 8 -> 12".
     for (TFieldIterator<FProperty> It(FDetectionSettings::StaticStruct()); It; ++It)
     {
-        double Before = 0.0;
-        double After = 0.0;
-        if (ReadSetting(*It, Settings, Before) && ReadSetting(*It, NewSettings, After) && !FMath::IsNearlyEqual(Before, After))
+        double From = 0.0;
+        double To = 0.0;
+        if (ReadSetting(*It, Before, From) && ReadSetting(*It, After, To) && !FMath::IsNearlyEqual(From, To))
         {
-            AddLog(EDemoLogCategory::Settings, FString::Printf(TEXT("%s %g -> %g"), *It->GetName(), Before, After));
+            AddLog(EDemoLogCategory::Settings, FString::Printf(TEXT("%s %g -> %g"), *It->GetName(), From, To));
         }
+    }
+}
+
+void UDemoSettingsSubsystem::ApplySettings(const FDetectionSettings& NewSettings)
+{
+    // During an edit session (a slider being dragged) the net change is logged once, in EndSettingsEdit.
+    if (EditDepth == 0)
+    {
+        LogSettingsDiff(Settings, NewSettings);
     }
 
     Settings = NewSettings;
     OnSettingsChanged.Broadcast(Settings);
+}
+
+void UDemoSettingsSubsystem::BeginSettingsEdit()
+{
+    if (EditDepth++ == 0)
+    {
+        EditStart = Settings;
+    }
+}
+
+void UDemoSettingsSubsystem::EndSettingsEdit()
+{
+    if (EditDepth > 0 && --EditDepth == 0)
+    {
+        LogSettingsDiff(EditStart, Settings);
+    }
+}
+
+bool UDemoSettingsSubsystem::ApplyPreset(FName PresetId)
+{
+    const FDetectionPreset* Preset = DetectionPresets::Find(PresetId);
+    if (!Preset)
+    {
+        return false;
+    }
+
+    AddLog(EDemoLogCategory::Settings, FString::Printf(TEXT("Preset %s: %s"), *Preset->DisplayName, *Preset->Purpose));
+    ApplySettings(Preset->Settings);
+    return true;
+}
+
+bool UDemoSettingsSubsystem::GetSettingByName(FName Name, float& OutValue) const
+{
+    double Value = 0.0;
+    if (DetectionPresets::GetValue(Settings, Name, Value))
+    {
+        OutValue = static_cast<float>(Value);
+        return true;
+    }
+    return false;
+}
+
+FString UDemoSettingsSubsystem::DescribeSettingsShort() const
+{
+    return DetectionPresets::Describe(Settings);
 }
 
 void UDemoSettingsSubsystem::SetSettings(const FDetectionSettings& NewSettings)
@@ -251,8 +306,8 @@ FString UDemoSettingsSubsystem::FormatClock(float Seconds)
 }
 
 // ---------------------------------------------------------------------------
-// Console commands: hd.Set, hd.Get, hd.Reset, hd.Visuals, hd.Log, hd.SaveLog
-// (hd.Verify lives in ObservationComponent.cpp.)
+// Console commands: hd.Set, hd.Get, hd.Reset, hd.Preset, hd.Visuals, hd.Log, hd.SaveLog
+// (hd.Verify lives in ObservationComponent.cpp; the step 6 and 7 commands in their own components.)
 // Typed into the in-game console (backtick key) during Play In Editor.
 // ---------------------------------------------------------------------------
 
@@ -315,6 +370,38 @@ namespace
             {
                 Demo->ResetSettings();
                 Report(TEXT("Detection settings reset to defaults"));
+            }
+        }));
+
+    FAutoConsoleCommandWithWorldAndArgs GHazardPresetCommand(
+        TEXT("hd.Preset"),
+        TEXT("Apply a settings preset: hd.Preset <Name>, e.g. hd.Preset Strict. hd.Preset on its own lists them."),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
+        {
+            UDemoSettingsSubsystem* Demo = DemoIn(World);
+            if (!Demo)
+            {
+                return;
+            }
+
+            if (Args.Num() < 1)
+            {
+                FString List;
+                for (const FDetectionPreset& Preset : DetectionPresets::All())
+                {
+                    List += FString::Printf(TEXT("%s (%s)  "), *Preset.Id.ToString(), *Preset.Purpose);
+                }
+                Report(FString::Printf(TEXT("Now: %s. Presets: %s"), *Demo->DescribeSettingsShort(), *List));
+                return;
+            }
+
+            if (Demo->ApplyPreset(FName(*Args[0])))
+            {
+                Report(FString::Printf(TEXT("Preset %s applied"), *Args[0]));
+            }
+            else
+            {
+                Report(FString::Printf(TEXT("Unknown preset '%s'. Type hd.Preset to list them."), *Args[0]));
             }
         }));
 

@@ -7,111 +7,20 @@
 #include "InspectionTabletComponent.h"
 #include "ObservationComponent.h"
 #include "ScoringComponent.h"
-#include "Brushes/SlateColorBrush.h"
+#include "DemoPainter.h"
+#include "PresenterComponent.h"
 #include "Camera/CameraComponent.h"
+#include "Camera/PlayerCameraManager.h"
+#include "Engine/TextureRenderTarget2D.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
-#include "Rendering/DrawElements.h"
+#include "GameFramework/PlayerController.h"
 #include "Styling/CoreStyle.h"
 
 namespace
 {
-    /** Thin wrapper around FSlateDrawElement for one paint pass. Coordinates are widget-local pixels. */
-    struct FOverlayPainter
-    {
-        FSlateWindowElementList& Out;
-        const FGeometry& Geometry;
-        int32 Layer;
-        FSlateFontInfo Font;
-
-        static FVector2f F(const FVector2D& V) { return FVector2f(static_cast<float>(V.X), static_cast<float>(V.Y)); }
-
-        void Lines(const TArray<FVector2f>& Points, const FLinearColor& Colour, float Thickness) const
-        {
-            if (Points.Num() >= 2)
-            {
-                FSlateDrawElement::MakeLines(Out, Layer, Geometry.ToPaintGeometry(), Points,
-                    ESlateDrawEffect::None, Colour, /*bAntialias=*/ true, Thickness);
-            }
-        }
-
-        void Line(const FVector2D& A, const FVector2D& B, const FLinearColor& Colour, float Thickness = 1.5f) const
-        {
-            Lines({ F(A), F(B) }, Colour, Thickness);
-        }
-
-        void Rect(const FVector2D& Min, const FVector2D& Max, const FLinearColor& Colour, float Thickness = 1.5f) const
-        {
-            Lines({ F(Min), F(FVector2D(Max.X, Min.Y)), F(Max), F(FVector2D(Min.X, Max.Y)), F(Min) }, Colour, Thickness);
-        }
-
-        /** An arc from StartAngle sweeping by Sweep radians (clockwise on screen for positive Sweep). */
-        void Arc(const FVector2D& Centre, double Radius, double StartAngle, double Sweep, const FLinearColor& Colour,
-            float Thickness, int32 Segments = 64) const
-        {
-            if (Radius < 1.0 || FMath::Abs(Sweep) < 1e-4)
-            {
-                return;
-            }
-            const int32 Steps = FMath::Max(2, FMath::CeilToInt(Segments * FMath::Abs(Sweep) / (2.0 * UE_DOUBLE_PI)));
-            TArray<FVector2f> Points;
-            Points.Reserve(Steps + 1);
-            for (int32 Index = 0; Index <= Steps; ++Index)
-            {
-                const double Angle = StartAngle + Sweep * Index / Steps;
-                Points.Add(F(Centre + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius));
-            }
-            Lines(Points, Colour, Thickness);
-        }
-
-        void Circle(const FVector2D& Centre, double Radius, const FLinearColor& Colour, float Thickness, bool bDashed,
-            int32 Segments = 72) const
-        {
-            if (Radius < 1.0)
-            {
-                return;
-            }
-
-            TArray<FVector2f> Points;
-            Points.Reserve(Segments + 1);
-            for (int32 Index = 0; Index <= Segments; ++Index)
-            {
-                const double Angle = 2.0 * UE_DOUBLE_PI * Index / Segments;
-                Points.Add(F(Centre + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * Radius));
-            }
-
-            if (!bDashed)
-            {
-                Lines(Points, Colour, Thickness);
-                return;
-            }
-            for (int32 Index = 0; Index + 1 < Points.Num(); Index += 2)
-            {
-                Lines({ Points[Index], Points[Index + 1] }, Colour, Thickness);
-            }
-        }
-
-        void Fill(const FVector2D& Pos, const FVector2D& Size, const FLinearColor& Colour) const
-        {
-            static const FSlateColorBrush WhiteBrush(FLinearColor::White);
-            FSlateDrawElement::MakeBox(Out, Layer, Geometry.ToPaintGeometry(F(Size), FSlateLayoutTransform(F(Pos))),
-                &WhiteBrush, ESlateDrawEffect::None, Colour);
-        }
-
-        void Text(const FVector2D& Pos, const FString& String, const FLinearColor& Colour) const
-        {
-            const float Height = static_cast<float>(Font.Size) * 2.f;
-            FSlateDrawElement::MakeText(Out, Layer, Geometry.ToPaintGeometry(FVector2f(2000.f, Height), FSlateLayoutTransform(F(Pos))),
-                String, Font, ESlateDrawEffect::None, Colour);
-        }
-
-        /** Text roughly centred on X; the mono font makes the width predictable. */
-        void TextCentred(const FVector2D& Pos, const FString& String, const FLinearColor& Colour) const
-        {
-            const double Width = String.Len() * static_cast<double>(Font.Size) * 0.6;
-            Text(FVector2D(Pos.X - Width * 0.5, Pos.Y), String, Colour);
-        }
-    };
+    /** The painter now lives in DemoPainter.h (step 7), shared with the rescore panel. */
+    using FOverlayPainter = FDemoPainter;
 
     /** One row of a station panel. */
     struct FPanelRow
@@ -168,6 +77,12 @@ const UScoringComponent* UObservationOverlayWidget::FindScoring() const
     return Pawn ? Pawn->FindComponentByClass<UScoringComponent>() : nullptr;
 }
 
+const UPresenterComponent* UObservationOverlayWidget::FindPresenter() const
+{
+    const APawn* Pawn = GetOwningPlayerPawn();
+    return Pawn ? Pawn->FindComponentByClass<UPresenterComponent>() : nullptr;
+}
+
 int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect,
     FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
@@ -187,7 +102,9 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         return LayerId;
     }
 
-    const int32 Layer = LayerId + 1;
+    // LayerId + 1: the observer inset image (step 7). LayerId + 2: everything else, so it always lands on top of the image.
+    const int32 InsetLayer = LayerId + 1;
+    const int32 Layer = LayerId + 2;
     const FOverlayPainter P{ OutDrawElements, AllottedGeometry, Layer, FCoreStyle::GetDefaultFontStyle(TEXT("Mono"), FontSize) };
     const FDetectionSettings S = Demo->GetSettings();
     const TArray<UHazardEvidenceComponent*> Stations = Demo->GetStations();
@@ -199,6 +116,9 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
     const UInspectionTabletComponent* Tablet = FindTablet();
     const bool bTabletUp = Tablet && Tablet->IsRaised();
     const UScoringComponent* Scoring = FindScoring();
+    const UPresenterComponent* Presenter = FindPresenter();
+    UTextureRenderTarget2D* Inset = Presenter ? Presenter->GetInsetTexture() : nullptr;
+    const bool bObserver = Presenter && Presenter->IsObserverView();
 
     // Red: not attended. Amber: attended, episode under the minimum. Green: attended, episode counted.
     auto StateColour = [this](const FStationObsState* State)
@@ -221,12 +141,58 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
     const FQuat ViewRot = Obs->Camera->GetComponentQuat();
     const double TanH = FMath::Tan(FMath::DegreesToRadians(static_cast<double>(Obs->Camera->FieldOfView) * 0.5));
     const double Aspect = Size.X / Size.Y;
-    const FVector2D Mid = Size * 0.5;
 
-    // A direction at angle A from the view axis lands tan(A) * PixelsPerTan pixels from the screen centre.
+    // Step 7: where the player's view is drawn. Normally the whole screen; in observer view, the inset in the
+    // bottom-right corner. The inset has the screen's aspect ratio, so the same projection holds inside it.
+    FVector2D ViewOrigin = FVector2D::ZeroVector;
+    FVector2D ViewSize = Size;
+    if (bObserver)
+    {
+        const double InsetW = FMath::Clamp(static_cast<double>(InsetWidthShare), 0.1, 0.8) * Size.X;
+        ViewSize = FVector2D(InsetW, InsetW / Aspect);
+        ViewOrigin = Size - ViewSize - FVector2D(InsetMargin, InsetMargin);
+
+        const FOverlayPainter Under{ OutDrawElements, AllottedGeometry, InsetLayer, P.Font };
+        Under.Fill(ViewOrigin - FVector2D(3.0, 3.0), ViewSize + FVector2D(6.0, 6.0), FLinearColor(0.f, 0.f, 0.f, 0.85f));
+        if (Inset)
+        {
+            InsetBrush.SetResourceObject(Inset);
+            InsetBrush.ImageSize = FVector2D(Inset->SizeX, Inset->SizeY);
+            InsetBrush.DrawAs = ESlateBrushDrawType::Image;
+            Under.Image(ViewOrigin, ViewSize, &InsetBrush);
+        }
+    }
+    const FVector2D ViewMax = ViewOrigin + ViewSize;
+    const FVector2D Mid = ViewOrigin + ViewSize * 0.5;
+    const FVector2D ScreenMid = Size * 0.5;
+
+    // A direction at angle A from the view axis lands tan(A) * PixelsPerTan pixels from the view's centre.
     // Pixels are square, so this holds in every direction: the centre circle is the cone exactly.
-    const double PixelsPerTan = Mid.X / TanH;
-    auto ToPixels = [&Size](const FVector2D& UV) { return FVector2D(UV.X * Size.X, UV.Y * Size.Y); };
+    const double PixelsPerTan = ViewSize.X * 0.5 / TanH;
+    auto ToPixels = [&ViewOrigin, &ViewSize](const FVector2D& UV) { return ViewOrigin + FVector2D(UV.X * ViewSize.X, UV.Y * ViewSize.Y); };
+
+    // Step 7: lamps show the latest sample judged against the limits on screen now, with the same comparisons
+    // the checks make. While the settings panel pauses sampling, a moved slider still turns the lamps at once.
+    struct FVerdicts
+    {
+        bool bInRange = false;
+        bool bCentred = false;
+        bool bBigEnough = false;
+        bool bVisible = false;
+        bool bSteady = false;
+        float RangeLimitCm = 0.f;
+    };
+    auto Judge = [&S](const FObsSample& Sample)
+    {
+        FVerdicts V;
+        V.RangeLimitCm = Sample.RangeOverrideCm > 0.f ? Sample.RangeOverrideCm : S.MaxDistanceCm;
+        V.bInRange = Sample.DistanceCm <= V.RangeLimitCm;
+        V.bCentred = Sample.ThetaDeg <= S.CentreConeDeg;
+        V.bBigEnough = Sample.AlphaDeg >= S.MinSizeDeg;
+        V.bVisible = Sample.VisibleShare >= S.MinVisibleShare;
+        V.bSteady = Sample.TurnRateDegPerSec <= S.MaxTurnRateDegPerSec;
+        return V;
+    };
 
     // ---- Centre circle: the near-centre cone ----
     if (bDemo && bShowCentreCircle)
@@ -247,6 +213,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         {
             FObsSample Sample;
             const bool bHas = Obs->GetLatestSample(Station->StationId, Sample);
+            const FVerdicts V = Judge(Sample);
             const FEpisodeTracker* Tracker = Obs->FindTracker(Station->StationId);
             const FStationObsState* State = Tracker ? &Tracker->GetState() : nullptr;
             const FString Id = Station->StationId.ToString();
@@ -284,14 +251,14 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                 }
 
                 const FVector2D C = ToPixels(CentreUV);
-                const FVector2D ClampedMin(FMath::Clamp(RectMin.X, 0.0, Size.X), FMath::Clamp(RectMin.Y, 0.0, Size.Y));
-                const FVector2D ClampedMax(FMath::Clamp(RectMax.X, 0.0, Size.X), FMath::Clamp(RectMax.Y, 0.0, Size.Y));
+                const FVector2D ClampedMin(FMath::Clamp(RectMin.X, ViewOrigin.X, ViewMax.X), FMath::Clamp(RectMin.Y, ViewOrigin.Y, ViewMax.Y));
+                const FVector2D ClampedMax(FMath::Clamp(RectMax.X, ViewOrigin.X, ViewMax.X), FMath::Clamp(RectMax.Y, ViewOrigin.Y, ViewMax.Y));
 
                 // Box outline: red, amber or green.
                 P.Rect(ClampedMin, ClampedMax, Overall, 1.5f);
 
                 // Line from the screen centre to the box centre: the near-centre check.
-                const FLinearColor CentredColour = !bHas ? NeutralColor : (Sample.bCentred ? PassColor : FailColor);
+                const FLinearColor CentredColour = !bHas ? NeutralColor : (V.bCentred ? PassColor : FailColor);
                 P.Line(Mid, C, CentredColour, 1.f);
                 P.Circle(C, 3.0, CentredColour, 2.f, false, 12);
 
@@ -299,7 +266,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                 const double Distance = FVector::Dist(ViewLoc, Centre);
                 const double BoundingRadius = Station->GetBoundingRadius();
                 const double HalfAlpha = Distance > BoundingRadius ? FMath::Atan(BoundingRadius / Distance) : UE_DOUBLE_HALF_PI * 0.95;
-                const FLinearColor SizeColour = !bHas ? NeutralColor : (Sample.bBigEnough ? PassColor : FailColor);
+                const FLinearColor SizeColour = !bHas ? NeutralColor : (V.bBigEnough ? PassColor : FailColor);
                 P.Circle(C, FMath::Tan(HalfAlpha) * PixelsPerTan, SizeColour, 1.f, false);
                 if (S.MinSizeDeg > 0.01f && S.MinSizeDeg < 170.f)
                 {
@@ -310,12 +277,15 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                 // Label above the outline: ID, distance and attended time.
                 const float Attended = State ? State->AttendedSec : 0.f;
                 P.Text(FVector2D(ClampedMin.X, ClampedMin.Y - FontSize * 2.0),
-                    FString::Printf(TEXT("%s  %.1f m  %.1f s%s"), *Id, Distance / 100.0, Attended,
+                    FString::Printf(TEXT("%s%s  %.1f m  %.1f s%s"), *Id,
+                        bShowVariant ? *FString::Printf(TEXT(" (%s)"), *UEnum::GetDisplayValueAsText(Station->Variant).ToString()) : TEXT(""),
+                        Distance / 100.0, Attended,
                         (State && State->bObserved) ? TEXT("  OBSERVED") : TEXT("")),
                     Overall);
 
                 // Framing card (step 5): what a capture would score right now, and the evidence behind it.
-                if (bTabletUp && bShowFramingCards)
+                // Not in observer view: the inset is too small for the cards.
+                if (bTabletUp && bShowFramingCards && !bObserver)
                 {
                     const FFramingTerms Terms = UInspectionTabletComponent::ComputeFraming(this, Station, ViewLoc, ViewRot, TanH, Aspect,
                         S.TargetFrameShare, Obs->GetOwner());
@@ -356,9 +326,9 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                 }
                 Dir.Normalize();
 
-                const double Margin = 48.0;
-                const double Tx = FMath::Abs(Dir.X) > 1e-6 ? (Mid.X - Margin) / FMath::Abs(Dir.X) : TNumericLimits<double>::Max();
-                const double Ty = FMath::Abs(Dir.Y) > 1e-6 ? (Mid.Y - Margin) / FMath::Abs(Dir.Y) : TNumericLimits<double>::Max();
+                const double Margin = FMath::Min(48.0, ViewSize.Y * 0.15);
+                const double Tx = FMath::Abs(Dir.X) > 1e-6 ? (ViewSize.X * 0.5 - Margin) / FMath::Abs(Dir.X) : TNumericLimits<double>::Max();
+                const double Ty = FMath::Abs(Dir.Y) > 1e-6 ? (ViewSize.Y * 0.5 - Margin) / FMath::Abs(Dir.Y) : TNumericLimits<double>::Max();
                 const FVector2D Tip = Mid + Dir * FMath::Min(Tx, Ty);
                 const FVector2D Base = Tip - Dir * 18.0;
                 const FVector2D Side(-Dir.Y * 10.0, Dir.X * 10.0);
@@ -384,6 +354,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         {
             FObsSample Sample;
             const bool bHas = Obs->GetLatestSample(Station->StationId, Sample);
+            const FVerdicts V = Judge(Sample);
             const FEpisodeTracker* Tracker = Obs->FindTracker(Station->StationId);
             const FStationObsState* State = Tracker ? &Tracker->GetState() : nullptr;
             const double X = PanelOrigin.X;
@@ -417,31 +388,31 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
                 const TArray<FPanelRow> Rows = {
                     { TEXT("In range"),
                       FString::Printf(TEXT("%.1f m"), Sample.DistanceCm / 100.f),
-                      FString::Printf(TEXT("<= %.1f m"), Sample.RangeLimitCm / 100.f),
-                      Sample.bInRange ? PassColor : FailColor, true,
-                      Sample.DistanceCm / FMath::Max(2.0 * Sample.RangeLimitCm, 1.0), 0.5 },
+                      FString::Printf(TEXT("<= %.1f m"), V.RangeLimitCm / 100.f),
+                      V.bInRange ? PassColor : FailColor, true,
+                      Sample.DistanceCm / FMath::Max(2.0 * V.RangeLimitCm, 1.0), 0.5 },
                     { TEXT("On screen"),
                       Sample.bOnScreen ? TEXT("yes") : TEXT("no"), TEXT(""),
                       Sample.bOnScreen ? PassColor : FailColor, false, 0.0, 0.0 },
                     { TEXT("Near centre"),
                       FString::Printf(TEXT("%.1f%s"), Sample.ThetaDeg, Deg),
                       FString::Printf(TEXT("<= %.1f%s"), S.CentreConeDeg, Deg),
-                      Sample.bCentred ? PassColor : FailColor, true,
+                      V.bCentred ? PassColor : FailColor, true,
                       Sample.ThetaDeg / FMath::Max(2.0 * S.CentreConeDeg, 0.1), 0.5 },
                     { TEXT("Big enough"),
                       FString::Printf(TEXT("%.1f%s"), Sample.AlphaDeg, Deg),
                       FString::Printf(TEXT(">= %.1f%s"), S.MinSizeDeg, Deg),
-                      Sample.bBigEnough ? PassColor : FailColor, true,
+                      V.bBigEnough ? PassColor : FailColor, true,
                       Sample.AlphaDeg / FMath::Max(2.0 * S.MinSizeDeg, 0.1), 0.5 },
                     { TEXT("Not blocked"),
                       FString::Printf(TEXT("%.2f"), Sample.VisibleShare),
                       FString::Printf(TEXT(">= %.2f"), S.MinVisibleShare),
-                      Sample.bVisible ? PassColor : FailColor, true,
+                      V.bVisible ? PassColor : FailColor, true,
                       Sample.VisibleShare, S.MinVisibleShare },
                     { TEXT("Steady"),
                       FString::Printf(TEXT("%.0f%s/s"), Sample.TurnRateDegPerSec, Deg),
                       FString::Printf(TEXT("<= %.0f%s/s"), S.MaxTurnRateDegPerSec, Deg),
-                      Sample.bSteady ? PassColor : FailColor, true,
+                      V.bSteady ? PassColor : FailColor, true,
                       Sample.TurnRateDegPerSec / FMath::Max(2.0 * S.MaxTurnRateDegPerSec, 0.1), 0.5 },
                     { TEXT("Attended"),
                       FString::Printf(TEXT("%.1f s"), Attended),
@@ -667,12 +638,13 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         if (bTabletUp)
         {
             // Corner brackets of the tablet frame.
-            const double M = Size.Y * 0.06;
-            const double L = 46.0;
-            const FVector2D TL(M, M);
-            const FVector2D TR(Size.X - M, M);
-            const FVector2D BL(M, Size.Y - M);
-            const FVector2D BR(Size.X - M, Size.Y - M);
+            // Step 7: inside the view rectangle, so in observer view the frame sits on the inset.
+            const double M = ViewSize.Y * 0.06;
+            const double L = FMath::Min(46.0, ViewSize.Y * 0.1);
+            const FVector2D TL = ViewOrigin + FVector2D(M, M);
+            const FVector2D TR = ViewOrigin + FVector2D(ViewSize.X - M, M);
+            const FVector2D BL = ViewOrigin + FVector2D(M, ViewSize.Y - M);
+            const FVector2D BR = ViewOrigin + FVector2D(ViewSize.X - M, ViewSize.Y - M);
             P.Lines({ FOverlayPainter::F(TL + FVector2D(0.0, L)), FOverlayPainter::F(TL), FOverlayPainter::F(TL + FVector2D(L, 0.0)) }, Ink, 3.f);
             P.Lines({ FOverlayPainter::F(TR + FVector2D(-L, 0.0)), FOverlayPainter::F(TR), FOverlayPainter::F(TR + FVector2D(0.0, L)) }, Ink, 3.f);
             P.Lines({ FOverlayPainter::F(BL + FVector2D(0.0, -L)), FOverlayPainter::F(BL), FOverlayPainter::F(BL + FVector2D(L, 0.0)) }, Ink, 3.f);
@@ -712,7 +684,7 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         const double SinceCapture = Now - Tablet->GetLastCaptureTime();
         if (SinceCapture >= 0.0 && SinceCapture < 0.2)
         {
-            P.Fill(FVector2D::ZeroVector, Size, FLinearColor(1.f, 1.f, 1.f, static_cast<float>(0.6 * (1.0 - SinceCapture / 0.2))));
+            P.Fill(ViewOrigin, ViewSize, FLinearColor(1.f, 1.f, 1.f, static_cast<float>(0.6 * (1.0 - SinceCapture / 0.2))));
         }
 
         // Why the last capture was refused, for 1.5 s.
@@ -726,12 +698,56 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         // Status lines at the top centre.
         if (Tablet->GetPendingSlot() >= 0)
         {
-            P.TextCentred(FVector2D(Mid.X, Size.Y * 0.06 + 8.0),
+            P.TextCentred(FVector2D(ScreenMid.X, Size.Y * 0.06 + 8.0),
                 FString::Printf(TEXT("Classify photo #%d"), Tablet->GetPendingSlot() + 1), AmberColor);
         }
         else if (Tablet->IsSubmitted())
         {
-            P.TextCentred(FVector2D(Mid.X, Size.Y * 0.06 + 8.0), TEXT("REPORT SUBMITTED"), PassColor);
+            P.TextCentred(FVector2D(ScreenMid.X, Size.Y * 0.06 + 8.0), TEXT("REPORT SUBMITTED"), PassColor);
+        }
+    }
+
+    // ---- Step 7: observer view: frame and label on the inset, labels in the orbit camera's view, and a hint ----
+    if (bObserver)
+    {
+        const FLinearColor Ink(0.95f, 0.95f, 0.95f);
+        P.Rect(ViewOrigin - FVector2D(1.0, 1.0), ViewMax + FVector2D(1.0, 1.0), FLinearColor(1.f, 1.f, 1.f, 0.6f), 1.f);
+        P.Text(ViewOrigin + FVector2D(4.0, -FontSize * 2.0), TEXT("PLAYER VIEW (what is measured)"), Ink);
+        P.TextCentred(FVector2D(ScreenMid.X, 8.0),
+            TEXT("OBSERVER VIEW   mouse orbits   Alt + mouse turns the player   wheel zooms   F2 returns"), Ink);
+
+        const APlayerController* PC = GetOwningPlayer();
+        const APlayerCameraManager* Cam = PC ? PC->PlayerCameraManager.Get() : nullptr;
+        if (bDemo && Cam)
+        {
+            // Projected through the orbit camera this time: these labels sit on the main view, not the inset.
+            const FVector OrbitLoc = Cam->GetCameraLocation();
+            const FQuat OrbitRot = Cam->GetCameraRotation().Quaternion();
+            const double OrbitTanH = FMath::Tan(FMath::DegreesToRadians(static_cast<double>(Cam->GetFOVAngle()) * 0.5));
+
+            auto WorldLabel = [&](const FVector& WorldPoint, const FString& Text, const FLinearColor& Colour)
+            {
+                FVector2D UV;
+                if (UHazardSightLibrary::ProjectToViewport01(OrbitLoc, OrbitRot, OrbitTanH, Aspect, WorldPoint, UV)
+                    && UV.X > 0.0 && UV.X < 1.0 && UV.Y > 0.0 && UV.Y < 1.0)
+                {
+                    const FVector2D Px(UV.X * Size.X, UV.Y * Size.Y);
+                    const double W = P.TextWidth(Text);
+                    P.Fill(Px - FVector2D(W * 0.5 + 4.0, FontSize * 2.0), FVector2D(W + 8.0, FontSize * 1.9), PanelColor);
+                    P.TextCentred(Px - FVector2D(0.0, FontSize * 1.9), Text, Colour);
+                }
+            };
+
+            for (const UHazardEvidenceComponent* Station : Stations)
+            {
+                const FVector Top = Station->GetComponentLocation() + FVector(0.0, 0.0, Station->GetScaledBoxExtent().Z + 25.0);
+                const bool bHazard = Station->Variant == EHazardVariant::Hazardous;
+                const FString Text = bShowVariant
+                    ? FString::Printf(TEXT("%s  %s"), *Station->StationId.ToString(), bHazard ? TEXT("HAZARDOUS") : TEXT("SAFE"))
+                    : Station->StationId.ToString();
+                WorldLabel(Top, Text, bShowVariant ? (bHazard ? FailColor : PassColor) : NeutralColor);
+            }
+            WorldLabel(ViewLoc + FVector(0.0, 0.0, 30.0), TEXT("PLAYER"), Ink);
         }
     }
 
@@ -741,13 +757,13 @@ int32 UObservationOverlayWidget::NativePaint(const FPaintArgs& Args, const FGeom
         const double LineY = Size.Y * 0.06 + 8.0 + FontSize * 2.2;
         if (Scoring->bPracticeMode)
         {
-            P.TextCentred(FVector2D(Mid.X, LineY), TEXT("PRACTICE MODE: verdicts shown at once"), AmberColor);
+            P.TextCentred(FVector2D(ScreenMid.X, LineY), TEXT("PRACTICE MODE: verdicts shown at once"), AmberColor);
         }
         if (bDemo && Scoring->IsPatternRaised())
         {
             if (const FEvaluationResult* Latest = Scoring->GetLatestResult())
             {
-                P.TextCentred(FVector2D(Mid.X, LineY + FontSize * 2.0),
+                P.TextCentred(FVector2D(ScreenMid.X, LineY + FontSize * 2.0),
                     FString::Printf(TEXT("PATTERN: %s"), *Latest->Pattern.Description), FLinearColor(1.f, 0.55f, 0.2f));
             }
         }
