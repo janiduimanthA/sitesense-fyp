@@ -1,0 +1,169 @@
+// SessionExportComponent.h
+// Writes each session as machine-readable files for offline analysis (e.g. a Python ML pipeline):
+//
+//   Saved/HazardDemo/Sessions/<SessionId>/samples.csv    one row per raw observation sample (FObsSample)
+//   Saved/HazardDemo/Sessions/<SessionId>/events.csv     the event log, as in Log_*.csv
+//   Saved/HazardDemo/Sessions/<SessionId>/session.json   metadata, settings, station truth, episodes, flags, evaluation
+//
+// session.json is written last, so a folder without it is an incomplete export.
+// Exports happen on submit, on session reset (before anything is cleared) and when play ends.
+// Each export of the same session overwrites its folder, so the last one holds the most data.
+// The schema is documented in Docs/SessionExport_Schema.md; bump SchemaVersion when it changes.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "HazardDemoTypes.h"
+#include "SessionExportComponent.generated.h"
+
+class UObservationComponent;
+class UInspectionTabletComponent;
+class UScoringComponent;
+class UPresenterComponent;
+class UDemoSettingsSubsystem;
+
+/** The settings in force from Time onwards. */
+USTRUCT(BlueprintType)
+struct FSettingsChange
+{
+    GENERATED_BODY()
+
+    /** World time in seconds. */
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    float Time = 0.f;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    FDetectionSettings Settings;
+};
+
+/** One station as it was when the session began: its answer key and where it stood. */
+USTRUCT(BlueprintType)
+struct FExportedStation
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    FName StationId;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    EHazardVariant Variant = EHazardVariant::Hazardous;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    EHazardType TrueType = EHazardType::FallingObject;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    EHazardConsequence TrueConsequence = EHazardConsequence::HeadStrike;
+
+    /** The station's own range limit in cm; 0 when the global setting applies. */
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    float MaxDistanceOverrideCm = 0.f;
+
+    /** Half the evidence box diagonal in cm (the r in alpha = 2 atan(r / d)). */
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    float BoundingRadiusCm = 0.f;
+
+    /** Evidence box centre, world cm. */
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    FVector BoxCentre = FVector::ZeroVector;
+
+    /** Evidence box half-size, cm (unscaled extent times the component scale). */
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    FVector BoxExtent = FVector::ZeroVector;
+
+    UPROPERTY(BlueprintReadOnly, Category = "Export")
+    FRotator BoxRotation = FRotator::ZeroRotator;
+};
+
+UCLASS(ClassGroup = (HazardDemo), meta = (BlueprintSpawnableComponent))
+class HAZARDDEMO_API USessionExportComponent : public UActorComponent
+{
+    GENERATED_BODY()
+
+public:
+    USessionExportComponent();
+
+    /** Written into every session.json. Bump when a field is added, renamed or changes meaning. */
+    static constexpr int32 SchemaVersion = 1;
+
+    /** Who played. Also set with -Participant=<id> on the command line or hd.Participant <id>. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export")
+    FString ParticipantId;
+
+    /** Which training room, e.g. Helmet, HiVis, Fall. Also -Room=<id> or hd.Room <id>. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export")
+    FString RoomId;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export")
+    bool bExportOnSubmit = true;
+
+    /** Called by the presenter's session reset, before it clears anything. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export")
+    bool bExportOnReset = true;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export")
+    bool bExportOnEndPlay = true;
+
+    /** Sub-folder of Saved/HazardDemo that holds one folder per session. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export")
+    FString FolderName = TEXT("Sessions");
+
+    /**
+     * Writes the current session's three files. Reason is recorded in session.json ("submit", "reset", "end_play", "manual").
+     * Skips a session with no samples and no flags unless bEvenIfEmpty. Returns the folder's full path, or empty.
+     */
+    UFUNCTION(BlueprintCallable, Category = "Export")
+    FString ExportSession(const FString& Reason, bool bEvenIfEmpty = false);
+
+    /** Starts a new session: a new id, start time, settings history and station snapshot. Called after a reset. */
+    UFUNCTION(BlueprintCallable, Category = "Export")
+    void BeginSession();
+
+    UFUNCTION(BlueprintPure, Category = "Export")
+    FString GetSessionId() const { return SessionId; }
+
+    /** Saved/HazardDemo/<FolderName>/<SessionId>, relative to the project. */
+    UFUNCTION(BlueprintPure, Category = "Export")
+    FString GetSessionFolder() const;
+
+protected:
+    virtual void BeginPlay() override;
+    virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
+private:
+    UFUNCTION()
+    void HandleSettingsChanged(const FDetectionSettings& NewSettings);
+
+    UFUNCTION()
+    void HandleReportEvaluated();
+
+    UFUNCTION()
+    void HandleSampled();
+
+    /** Adds any station not yet in the snapshot. Never overwrites, so a shuffle before the reset export can't rewrite history. */
+    void SnapshotNewStations();
+
+    bool HasContent() const;
+    FString BuildSessionJson(const FString& Reason) const;
+    FString BuildSamplesCsv() const;
+    FString BuildEventsCsv() const;
+    TArray<FStationTruth> SnapshotTruth() const;
+    UDemoSettingsSubsystem* GetDemo() const;
+
+    FString SessionId;
+    int32 SessionIndex = 0;
+    FDateTime SessionStartUtc;
+    float SessionStartWorldTime = 0.f;
+    int32 SnapshotStationCount = -1;
+
+    UPROPERTY(Transient)
+    TArray<FSettingsChange> SettingsHistory;
+
+    UPROPERTY(Transient)
+    TArray<FExportedStation> StationSnapshot;
+
+    TWeakObjectPtr<UObservationComponent> Observation;
+    TWeakObjectPtr<UInspectionTabletComponent> Tablet;
+    TWeakObjectPtr<UScoringComponent> Scoring;
+    TWeakObjectPtr<UPresenterComponent> Presenter;
+};

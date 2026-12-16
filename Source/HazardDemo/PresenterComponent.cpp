@@ -9,6 +9,7 @@
 #include "InspectionTabletComponent.h"
 #include "ObservationComponent.h"
 #include "ScoringComponent.h"
+#include "SessionExportComponent.h"
 #include "SettingsPanelWidget.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
@@ -30,6 +31,7 @@
 #include "Kismet/KismetRenderingLibrary.h"
 #include "Math/RandomStream.h"
 #include "Misc/DateTime.h"
+#include "UObject/UObjectGlobals.h"
 
 namespace
 {
@@ -99,6 +101,11 @@ void UPresenterComponent::BeginPlay()
 {
     Super::BeginPlay();
 
+    // Key guard: nothing is polled until a frame after the level has loaded (see UpdateLevelReady).
+    bLevelReady = false;
+    bLevelLoaded = false;
+    PostLoadMapHandle = FCoreUObjectDelegates::PostLoadMapWithWorld.AddUObject(this, &UPresenterComponent::HandlePostLoadMap);
+
     AActor* Owner = GetOwner();
     if (!Owner)
     {
@@ -108,6 +115,16 @@ void UPresenterComponent::BeginPlay()
     Observation = Owner->FindComponentByClass<UObservationComponent>();
     Tablet = Owner->FindComponentByClass<UInspectionTabletComponent>();
     Scoring = Owner->FindComponentByClass<UScoringComponent>();
+
+    // Session export for offline analysis. Added here when the pawn Blueprint has none, so no asset change is needed;
+    // add one in the Blueprint instead to set a default participant or room.
+    Exporter = Owner->FindComponentByClass<USessionExportComponent>();
+    if (!Exporter.IsValid())
+    {
+        USessionExportComponent* NewExporter = NewObject<USessionExportComponent>(Owner, TEXT("SessionExport"));
+        NewExporter->RegisterComponent();
+        Exporter = NewExporter;
+    }
 
     // The camera the player is measured from: the observation component's, so all three agree.
     UCameraComponent* Camera = Observation.IsValid() ? Observation->Camera.Get() : nullptr;
@@ -139,6 +156,9 @@ void UPresenterComponent::BeginPlay()
 
 void UPresenterComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+    FCoreUObjectDelegates::PostLoadMapWithWorld.Remove(PostLoadMapHandle);
+    PostLoadMapHandle.Reset();
+
     if (UWorld* World = GetWorld())
     {
         World->GetTimerManager().ClearTimer(ResumeTimer);
@@ -166,7 +186,7 @@ void UPresenterComponent::RemoveEngineDebugKeys(APlayerController* PC)
         return;
     }
 
-    const TArray<FKey> Ours = { SettingsKey, StudentViewKey, ObserverViewKey, PracticeKey, ResetKey, ShuffleKey, SubmitKey };
+    const TArray<FKey> Ours = GetPresenterKeys();
     const int32 Removed = PC->PlayerInput->DebugExecBindings.RemoveAll([&Ours](const FKeyBind& Bind)
     {
         // Only plain presses: Ctrl+Tab (switch PIE window) and other modified bindings stay.
@@ -177,6 +197,42 @@ void UPresenterComponent::RemoveEngineDebugKeys(APlayerController* PC)
     {
         Log(EDemoLogCategory::Session, FString::Printf(TEXT("Presenter keys ready (%d engine debug key binding(s) disabled for this session)"), Removed));
     }
+}
+
+TArray<FKey> UPresenterComponent::GetPresenterKeys() const
+{
+    return { SettingsKey, StudentViewKey, ObserverViewKey, PracticeKey, ResetKey, ShuffleKey, SubmitKey };
+}
+
+void UPresenterComponent::HandlePostLoadMap(UWorld* LoadedWorld)
+{
+    if (LoadedWorld && LoadedWorld == GetWorld())
+    {
+        bLevelLoaded = true;
+    }
+}
+
+void UPresenterComponent::UpdateLevelReady(APlayerController* PC)
+{
+    // Presses seen on this tick were made while the level was loading (or on the very frame it finished): drop them.
+    for (const FKey& Key : GetPresenterKeys())
+    {
+        if (Key.IsValid() && PC->WasInputKeyJustPressed(Key))
+        {
+            Log(EDemoLogCategory::Session, FString::Printf(TEXT("Ignored %s: pressed while the level was loading"), *Key.GetDisplayName().ToString()));
+        }
+    }
+
+    if (!bLevelLoaded)
+    {
+        // PostLoadMapWithWorld never reached us (it fired before BeginPlay bound it, or this play path doesn't broadcast it).
+        // A tick means loading has returned, so treat this tick as the first after the load and drop its presses.
+        bLevelLoaded = true;
+        return;
+    }
+
+    bLevelReady = true;
+    Log(EDemoLogCategory::Session, TEXT("Presenter keys enabled (level loaded)"));
 }
 
 void UPresenterComponent::RecordStart(APlayerController* PC)
@@ -214,7 +270,14 @@ void UPresenterComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
         {
             RecordStart(PC);
         }
-        PollKeys(PC);
+        if (bLevelReady)
+        {
+            PollKeys(PC);
+        }
+        else
+        {
+            UpdateLevelReady(PC);
+        }
     }
 
     if (bObserver)
@@ -250,7 +313,7 @@ void UPresenterComponent::PollKeys(APlayerController* PC)
     }
     if (Pressed(ResetKey))
     {
-        ResetSession();
+        ResetSessionWithNote(FString::Printf(TEXT("%s key"), *ResetKey.GetDisplayName().ToString()));
     }
     if (Pressed(ShuffleKey))
     {
@@ -385,6 +448,12 @@ void UPresenterComponent::ResetSessionWithNote(const FString& Note)
     // 1. Keep what the session produced.
     FString SavedLog;
     FString SavedEval;
+    FString SavedExport;
+    USessionExportComponent* E = Exporter.Get();
+    if (E && E->bExportOnReset)
+    {
+        SavedExport = E->ExportSession(TEXT("reset"));
+    }
     if (bAutoSaveOnReset && Demo)
     {
         SavedLog = Demo->SaveLogCsv();
@@ -430,6 +499,14 @@ void UPresenterComponent::ResetSessionWithNote(const FString& Note)
     if (!SavedEval.IsEmpty())
     {
         Log(EDemoLogCategory::Session, FString::Printf(TEXT("Previous session's evaluation saved to %s"), *SavedEval));
+    }
+    if (!SavedExport.IsEmpty())
+    {
+        Log(EDemoLogCategory::Session, FString::Printf(TEXT("Previous session's export saved to %s"), *SavedExport));
+    }
+    if (E)
+    {
+        E->BeginSession();
     }
     if (Demo)
     {
@@ -1032,7 +1109,7 @@ namespace
         {
             if (UPresenterComponent* Presenter = PresenterIn(World))
             {
-                Presenter->ResetSession();
+                Presenter->ResetSessionWithNote(TEXT("hd.ResetSession"));
                 PresenterReport(FString::Printf(TEXT("Session %d started"), Presenter->GetSessionNumber()));
             }
         }));

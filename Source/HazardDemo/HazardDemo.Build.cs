@@ -22,7 +22,7 @@ public class HazardDemo : ModuleRules
 			"SlateCore"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { });
+		PrivateDependencyModuleNames.AddRange(new string[] { "Json", "JsonUtilities" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"HazardDemo",
