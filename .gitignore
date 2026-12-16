@@ -24,3 +24,8 @@ Plugins/*/Intermediate/
 
 # Local Claude Code settings (per machine)
 .claude/settings.local.json
+
+# Packaged builds (rebuild from source; too large for git)
+build/
+build_1.0/
+build.zip
