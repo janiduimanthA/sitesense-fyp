@@ -289,6 +289,7 @@ FString USessionExportComponent::ExportSession(const FString& Reason, bool bEven
     }
 
     UE_LOG(LogHazardDemo, Display, TEXT("Session %s exported (%s) to %s"), *SessionId, *Reason, *FullPath);
+    OnSessionExported.Broadcast(Reason, FullPath);
     return FullPath;
 }
 

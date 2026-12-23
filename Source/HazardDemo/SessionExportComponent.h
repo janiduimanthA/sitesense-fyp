@@ -75,6 +75,9 @@ struct FExportedStation
     FRotator BoxRotation = FRotator::ZeroRotator;
 };
 
+/** A session's files were written. Reason as recorded in session.json; Folder is the full path. */
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnSessionExported, const FString&, Reason, const FString&, Folder);
+
 UCLASS(ClassGroup = (HazardDemo), meta = (BlueprintSpawnableComponent))
 class HAZARDDEMO_API USessionExportComponent : public UActorComponent
 {
@@ -125,6 +128,10 @@ public:
     /** Saved/HazardDemo/<FolderName>/<SessionId>, relative to the project. */
     UFUNCTION(BlueprintPure, Category = "Export")
     FString GetSessionFolder() const;
+
+    /** After every successful export (the ML grader listens for "submit"). */
+    UPROPERTY(BlueprintAssignable, Category = "Export")
+    FOnSessionExported OnSessionExported;
 
 protected:
     virtual void BeginPlay() override;

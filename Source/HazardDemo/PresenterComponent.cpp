@@ -10,6 +10,7 @@
 #include "ObservationComponent.h"
 #include "ScoringComponent.h"
 #include "SessionExportComponent.h"
+#include "MLGraderComponent.h"
 #include "SettingsPanelWidget.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetBlueprintLibrary.h"
@@ -124,6 +125,15 @@ void UPresenterComponent::BeginPlay()
         USessionExportComponent* NewExporter = NewObject<USessionExportComponent>(Owner, TEXT("SessionExport"));
         NewExporter->RegisterComponent();
         Exporter = NewExporter;
+    }
+
+    // ML grade in the result panel (after the exporter: it listens for the submit export).
+    MLGrader = Owner->FindComponentByClass<UMLGraderComponent>();
+    if (!MLGrader.IsValid())
+    {
+        UMLGraderComponent* NewGrader = NewObject<UMLGraderComponent>(Owner, TEXT("MLGrader"));
+        NewGrader->RegisterComponent();
+        MLGrader = NewGrader;
     }
 
     // The camera the player is measured from: the observation component's, so all three agree.
@@ -507,6 +517,10 @@ void UPresenterComponent::ResetSessionWithNote(const FString& Note)
     if (E)
     {
         E->BeginSession();
+    }
+    if (UMLGraderComponent* G = MLGrader.Get())
+    {
+        G->Clear();
     }
     if (Demo)
     {

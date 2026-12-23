@@ -29,6 +29,7 @@ class UObservationComponent;
 class UInspectionTabletComponent;
 class UScoringComponent;
 class USessionExportComponent;
+class UMLGraderComponent;
 class USettingsPanelWidget;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnPresenterSessionReset);
@@ -304,6 +305,7 @@ private:
     TWeakObjectPtr<UInspectionTabletComponent> Tablet;
     TWeakObjectPtr<UScoringComponent> Scoring;
     TWeakObjectPtr<USessionExportComponent> Exporter;
+    TWeakObjectPtr<UMLGraderComponent> MLGrader;
     TWeakObjectPtr<UCameraComponent> PlayerCamera;
 
     bool bSettingsOpen = false;
