@@ -19,3 +19,15 @@ export function errorText(error) {
   if (error?.response) return `Server error ${error.response.status}`
   return 'Cannot reach the backend. Is Spring Boot running on port 8080?'
 }
+
+// Instructor grading (blind: no rule or ML grades in these responses).
+export const getGradingQueue = (instructor) =>
+  api.get('/grading/sessions', { params: { instructor } }).then((r) => r.data)
+export const getGradingSession = (id, instructor) =>
+  api.get(`/grading/sessions/${encodeURIComponent(id)}`, { params: { instructor } }).then((r) => r.data)
+export const saveGrade = (id, stationId, body) =>
+  api.put(`/grading/sessions/${encodeURIComponent(id)}/stations/${encodeURIComponent(stationId)}`, body).then((r) => r.data)
+export const deleteGrade = (id, stationId, instructor) =>
+  api.delete(`/grading/sessions/${encodeURIComponent(id)}/stations/${encodeURIComponent(stationId)}`, { params: { instructor } })
+export const getGradingStats = () => api.get('/grading/stats').then((r) => r.data)
+export const LABELS_CSV_URL = '/api/grading/labels.csv'

@@ -76,3 +76,26 @@ dd { margin: 0; }
 .bar { width: 18px; height: 100%; display: flex; flex-direction: column; justify-content: end; align-items: center; position: relative; }
 .bar .fill { width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; }
 .bar span { font-size: 0.7rem; color: var(--muted); }
+
+.topbar nav { margin-left: auto; display: flex; gap: 1.25rem; }
+.topbar nav a { color: #cbd5e1; }
+.topbar nav a.active { color: #fff; font-weight: 600; }
+
+a.button { display: inline-block; padding: 0.5rem 0.9rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: #fff; }
+a.button.secondary { background: #fff; color: var(--accent); }
+a.button:hover { text-decoration: none; }
+.filters input:not([type="checkbox"]) { font: inherit; padding: 0.35rem 0.5rem; border: 1px solid var(--line); border-radius: 6px; min-width: 160px; }
+
+.station-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 1rem; margin-top: 1rem; }
+.station-head { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; }
+.station-head h2 { margin: 0 0 0.5rem; }
+h3.spaced { margin-top: 1rem; }
+.flag-list { margin: 0; padding-left: 1.2rem; font-size: 0.92rem; }
+.flag-list li.deleted { opacity: 0.55; text-decoration: line-through; }
+.grade-buttons { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.6rem; }
+.grade-buttons button { width: 2.6rem; font-weight: 700; }
+.grade-buttons button.chosen { background: var(--accent); color: #fff; }
+textarea { width: 100%; font: inherit; padding: 0.5rem; border: 1px solid var(--line); border-radius: 6px; resize: vertical; margin-bottom: 0.6rem; }
+.station-card .actions { align-items: center; }
+.saved { color: var(--good); font-weight: 600; }
+.page-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem; }
