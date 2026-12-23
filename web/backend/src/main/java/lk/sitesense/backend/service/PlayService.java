@@ -57,6 +57,49 @@ public class PlayService {
     public PlayService(SiteSenseProperties props, SessionImportService importer) {
         this.cfg = props.play();
         this.importer = importer;
+        closeLeftoverGame();
+    }
+
+    /**
+     * The PID of the game we started, kept in a file so a later backend can close it. When the backend is stopped
+     * hard (no @PreDestroy), its game keeps running and keeps streaming; the player then shows that old game.
+     */
+    private static final Path GAME_PID_FILE = Path.of(System.getProperty("java.io.tmpdir"), "sitesense-play-game.pid");
+
+    /** Closes a game left running by an earlier backend, if the PID file still points at an Unreal process. */
+    private void closeLeftoverGame() {
+        try {
+            if (!Files.exists(GAME_PID_FILE)) return;
+            long pid = Long.parseLong(Files.readString(GAME_PID_FILE).trim());
+            ProcessHandle.of(pid)
+                    .filter(ProcessHandle::isAlive)
+                    .filter(h -> h.info().command().map(c -> c.toLowerCase().endsWith("unrealeditor.exe")).orElse(false))
+                    .ifPresent(h -> {
+                        log.info("Closing a game left running by an earlier backend (pid {})", pid);
+                        h.descendants().forEach(ProcessHandle::destroyForcibly);
+                        h.destroyForcibly();
+                        h.onExit().completeOnTimeout(h, 10, java.util.concurrent.TimeUnit.SECONDS).join();
+                    });
+            Files.deleteIfExists(GAME_PID_FILE);
+        } catch (IOException | NumberFormatException e) {
+            log.warn("Could not check for a leftover game: {}", e.toString());
+        }
+    }
+
+    private void rememberGame(Process p) {
+        try {
+            Files.writeString(GAME_PID_FILE, Long.toString(p.pid()));
+        } catch (IOException e) {
+            log.warn("Could not save the game's PID: {}", e.toString());
+        }
+    }
+
+    private void forgetGame() {
+        try {
+            Files.deleteIfExists(GAME_PID_FILE);
+        } catch (IOException ignored) {
+            // nothing to clean up
+        }
     }
 
     /** Why browser play cannot start on this PC, or null when it can. */
@@ -84,6 +127,7 @@ public class PlayService {
         if (reason != null) throw new IllegalStateException("Browser play unavailable: " + reason);
         if (gameAlive()) throw new BusyException("A game is already running for " + participantId + ". Stop it first.");
 
+        closeLeftoverGame();
         ensureSignalling();
 
         List<String> cmd = new ArrayList<>(List.of(
@@ -102,6 +146,7 @@ public class PlayService {
                 .redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.DISCARD)
                 .start();
+        rememberGame(game);
         participantId = participant;
         roomId = room == null || room.isBlank() ? null : room;
         startedAt = Instant.now();
@@ -116,12 +161,14 @@ public class PlayService {
             kill(game);
         }
         game = null;
+        forgetGame();
         return importer.importAll(false);
     }
 
     @PreDestroy
     public synchronized void shutdown() {
         kill(game);
+        forgetGame();
         kill(signalling);
     }
 
