@@ -32,3 +32,9 @@ export const deleteGrade = (id, stationId, instructor) =>
 export const getGradingStats = () => api.get('/grading/stats').then((r) => r.data)
 export const LABELS_CSV_URL = '/api/grading/labels.csv'
 export const getModelReport = () => api.get('/model').then((r) => r.data)
+
+// Browser play: the game runs on this PC and streams into the page (Pixel Streaming).
+export const getPlayStatus = () => api.get('/play/status').then((r) => r.data)
+export const startPlay = (participantId, roomId) =>
+  api.post('/play/start', { participantId, roomId }).then((r) => r.data)
+export const stopPlay = () => api.post('/play/stop').then((r) => r.data)

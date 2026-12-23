@@ -75,6 +75,38 @@ open a session and give each station a grade from 1 (lowest) to 4 (highest), wit
 
 Retrain after grading to update the first part. The page warns while the model is trained on synthetic data.
 
+## Browser play
+
+**Play** lets a student play the game inside the website. The game runs on the PC that runs the backend, off-screen,
+and streams its picture into the page with Unreal's Pixel Streaming 2 plugin (enabled in `HazardDemo.uproject`).
+One game at a time.
+
+One-time setup (downloads Epic's streaming server, about 1 MB, plus about 1300 npm packages, into `web/pixelstreaming`,
+which git ignores):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "D:\detection demo\HazardDemo\web\setup-pixelstreaming.ps1"
+```
+
+The game must be built after pulling (see the main guide), and the Unreal Editor must not be open on this project.
+
+How it works:
+
+1. Type a participant ID (letters, digits, `-`, `_`) and press **Start the game**. The backend starts the streaming
+   server (`node`, ports 8090 and 8888) if it isn't running, then the game with `-RenderOffScreen -StudentView`.
+2. After about a minute the picture appears. Click it to start, click again to control the camera, Esc frees the mouse.
+   Keys such as Tab, F1-F12 and Enter go to the game, not the browser.
+3. When the student has submitted (Enter), press **Finish and save**. The game closes, the sessions are imported and
+   the page links to the new session.
+
+The streaming server keeps running until the backend stops. Settings are under `sitesense.play.*` in
+`application.properties` (Unreal path, ports, 1280x720 at 30 fps, VP8). This PC has no NVIDIA/AMD video encoder, so
+the video is encoded on the CPU: expect some lag. For real data collection, prefer the normal game window, since lag
+can change where a student looks.
+
+Other PCs on the same network can play too: open the site from this PC's IP address (start Vite with
+`npm run dev -- --host`) and allow ports 5173 and 8090 through Windows Firewall.
+
 ## API
 
 | Method | Path | What |
@@ -92,6 +124,9 @@ Retrain after grading to update the first part. The page warns while the model i
 | GET | `/api/grading/stats` | Grade, instructor and fully graded session counts |
 | GET | `/api/grading/labels.csv` | All grades as labels.csv |
 | GET | `/api/model` | Training results (and ablation) plus live agreement |
+| GET | `/api/play/status` | Browser play: `IDLE`, `STARTING` or `RUNNING`, and for whom |
+| POST | `/api/play/start` | Start the game for `{"participantId", "roomId"}` (409 if one is running) |
+| POST | `/api/play/stop` | Close the game and import sessions |
 
 ## Notes
 

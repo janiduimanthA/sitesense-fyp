@@ -7,7 +7,7 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:8080',
+      '/api': process.env.SITESENSE_API ?? 'http://localhost:8080',
     },
   },
 })
