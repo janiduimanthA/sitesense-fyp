@@ -176,7 +176,7 @@ def baselines(df: pd.DataFrame) -> dict:
 
 
 def train_final(df: pd.DataFrame, out_dir: Path, params: dict | None = None, seed: int = 42,
-                include_rule_features: bool = True) -> Path:
+                include_rule_features: bool = True, extra_meta: dict | None = None) -> Path:
     """Fits on every labelled row and saves model.txt plus model_meta.json (what predict needs)."""
     params = {**DEFAULT_PARAMS, **(params or {}), "random_state": seed}
     features = feature_columns(df)
@@ -194,6 +194,7 @@ def train_final(df: pd.DataFrame, out_dir: Path, params: dict | None = None, see
         "params": params,
         "n_rows": int(len(df)),
         "n_participants": int(df["ParticipantId"].nunique()),
+        **(extra_meta or {}),
     }
     (out_dir / "model_meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return model_path

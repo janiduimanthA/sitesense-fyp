@@ -87,7 +87,8 @@ def load_labels(path: Path) -> pd.DataFrame:
     Optional: InstructorId, Notes (kept, not used for training).
     If a (SessionId, StationId) pair is graded more than once (several instructors), the grades are averaged and rounded.
     """
-    labels = pd.read_csv(path, dtype={"SessionId": str, "StationId": str, "InstructorId": str})
+    # utf-8-sig: Excel's "CSV UTF-8" adds a byte-order mark that would otherwise end up in the first column name.
+    labels = pd.read_csv(path, dtype={"SessionId": str, "StationId": str, "InstructorId": str}, encoding="utf-8-sig")
     missing = {"SessionId", "InstructorGrade"} - set(labels.columns)
     if missing:
         raise ValueError(f"{path}: missing column(s) {sorted(missing)}")

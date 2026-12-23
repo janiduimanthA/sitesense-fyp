@@ -15,7 +15,19 @@ py -3.13 -m venv .venv
 
 ## Labels
 
-Instructors fill in `labels.csv`:
+Make the sheet from the exported sessions, then instructors fill in `InstructorGrade` (and `InstructorId`):
+
+```
+.venv\Scripts\python -m sitesense_ml labels-template --sessions ..\Saved\HazardDemo\Sessions --out labels.csv
+```
+
+- One row per station per session. Rows left without a grade are ignored by `train`.
+- Run it again after more sessions: existing rows and grades are kept; only new sessions are added.
+- Sessions from participant `AUTOTEST` (scripted test runs) are left out. Add more with `--skip-participant ID`.
+- The game's own rule verdict is not shown on purpose, so instructors grade what they saw instead of copying it.
+- It opens in Excel. Save it as **CSV UTF-8** (or plain CSV); both load.
+
+Columns:
 
 | Column | Required | Notes |
 |---|---|---|

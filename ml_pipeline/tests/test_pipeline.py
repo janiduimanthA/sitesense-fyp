@@ -95,3 +95,52 @@ def test_train_and_predict_round_trip(dataset, tmp_path):
     assert len(preds) == len(df)
     assert preds["pred_argmax"].isin([1, 2, 3, 4]).all()
     assert np.allclose(preds[[f"p_grade_{g}" for g in (1, 2, 3, 4)]].sum(axis=1), 1.0)
+
+
+def test_labels_template_round_trip(dataset, tmp_path):
+    from sitesense_ml import labels_template
+
+    sessions = load.load_sessions(dataset / "Sessions")
+    out = tmp_path / "labels.csv"
+    added, kept = labels_template.write_template(sessions, out, {"AUTOTEST"})
+    n_rows = sum(len(s.meta["Stations"]) for s in sessions)
+    assert (added, kept) == (n_rows, 0)
+    assert load.load_labels(out).empty  # nothing graded yet
+
+    # An instructor grades two rows (saving from Excel keeps the byte-order mark).
+    sheet = pd.read_csv(out, dtype=str, keep_default_na=False, encoding="utf-8-sig")
+    sheet.loc[0, "InstructorGrade"] = "3"
+    sheet.loc[1, "InstructorGrade"] = "1"
+    sheet.to_csv(out, index=False, encoding="utf-8-sig")
+
+    # Running it again adds nothing and keeps the grades.
+    assert labels_template.write_template(sessions, out, {"AUTOTEST"}) == (0, n_rows)
+    labels = load.load_labels(out)
+    assert list(labels["InstructorGrade"]) == [3, 1]
+    assert list(labels["StationId"]) == [sheet.loc[0, "StationId"], sheet.loc[1, "StationId"]]
+
+
+def test_predict_session_writes_grade_json(dataset, tmp_path):
+    import json
+    from sitesense_ml.__main__ import main
+
+    model_dir = tmp_path / "model"
+    main(["train", "--sessions", str(dataset / "Sessions"), "--labels", str(dataset / "labels.csv"),
+          "--out", str(model_dir), "--folds", "3"])
+    assert json.loads((model_dir / "model_meta.json").read_text())["synthetic"] is True
+
+    session_dir = sorted(p for p in (dataset / "Sessions").iterdir() if (p / "session.json").exists())[0]
+    out = tmp_path / "ml_grade.json"
+    main(["predict-session", "--session", str(session_dir), "--model-dir", str(model_dir), "--out", str(out)])
+    result = json.loads(out.read_text())
+    assert result["SessionId"] == session_dir.name
+    assert result["SessionGrade"] in (1, 2, 3, 4)
+    assert result["ModelSynthetic"] is True
+    for station in result["Stations"]:
+        assert station["Grade"] in (1, 2, 3, 4)
+        assert sum(station["Proba"]) == pytest.approx(1.0, abs=0.01)
+
+    # A broken folder still produces a readable file, with the reason.
+    with pytest.raises(SystemExit):
+        main(["predict-session", "--session", str(tmp_path / "missing"), "--model-dir", str(model_dir), "--out", str(out)])
+    assert "Error" in json.loads(out.read_text())
