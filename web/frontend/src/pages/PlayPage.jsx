@@ -4,9 +4,13 @@ import { errorText, getPlayStatus, getSessions, startPlay, stopPlay } from '../a
 
 const ID = /^[A-Za-z0-9_-]{1,32}$/
 
-/** The Pixel Streaming player, served by the streaming server on this same PC (or the PC this site is opened from). */
+/**
+ * The Pixel Streaming player, served by the streaming server on this same PC (or the PC this site is opened from).
+ * HoveringMouse: the browser shows its own cursor and sends where it is. The default (locked) mode clicks at an
+ * invisible virtual cursor, so the classify menu's buttons could not be hit (UE 5.8 draws no cursor into the stream).
+ */
 function playerUrl(port) {
-  const params = 'AutoConnect=true&AutoPlayVideo=true&StartVideoMuted=true'
+  const params = 'AutoConnect=true&AutoPlayVideo=true&StartVideoMuted=true&HoveringMouse=true'
   return `${window.location.protocol}//${window.location.hostname}:${port}/?${params}`
 }
 
@@ -150,8 +154,8 @@ export default function PlayPage() {
             <iframe title="SiteSense game" src={playerUrl(status.playerPort)} allow="autoplay; fullscreen" allowFullScreen />
           </div>
           <p className="muted">
-            Click the picture to start, then click again to control the camera. Press Esc to get the mouse back. When
-            the student has submitted the report (Enter), press Finish.
+            Click the picture to start. Move the mouse over the picture to look around, and click the menu buttons
+            directly. When the student has submitted the report (Enter), press Finish.
           </p>
         </>
       )}
