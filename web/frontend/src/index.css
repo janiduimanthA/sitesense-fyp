@@ -99,3 +99,15 @@ textarea { width: 100%; font: inherit; padding: 0.5rem; border: 1px solid var(--
 .station-card .actions { align-items: center; }
 .saved { color: var(--good); font-weight: 600; }
 .page-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 1.5rem; }
+
+.two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 1.5rem; }
+table.confusion { width: auto; }
+table.confusion th, table.confusion td { text-align: center; min-width: 3rem; }
+table.confusion td.diag { font-weight: 700; outline: 2px solid rgba(26, 127, 55, 0.5); outline-offset: -2px; }
+.hbars { display: flex; flex-direction: column; gap: 0.35rem; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 0.75rem; }
+.hbar { display: grid; grid-template-columns: minmax(140px, 230px) 1fr 3.5rem; align-items: center; gap: 0.6rem; font-size: 0.85rem; }
+.hbar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; }
+.hbar-track { background: #eef0f3; border-radius: 3px; height: 0.8rem; }
+.hbar-fill { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.hbar-value { text-align: right; color: var(--muted); }
+.pair { display: contents; }

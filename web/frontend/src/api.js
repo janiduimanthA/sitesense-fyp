@@ -31,3 +31,4 @@ export const deleteGrade = (id, stationId, instructor) =>
   api.delete(`/grading/sessions/${encodeURIComponent(id)}/stations/${encodeURIComponent(stationId)}`, { params: { instructor } })
 export const getGradingStats = () => api.get('/grading/stats').then((r) => r.data)
 export const LABELS_CSV_URL = '/api/grading/labels.csv'
+export const getModelReport = () => api.get('/model').then((r) => r.data)

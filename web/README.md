@@ -63,6 +63,18 @@ open a session and give each station a grade from 1 (lowest) to 4 (highest), wit
   ```
   Rows without a ParticipantId are left out of training, so start sessions with `-Participant=`.
 
+## Model results
+
+**Model** (top right) shows how well the ML model agrees with instructors, measured with QWK (1 perfect, 0 chance):
+
+- From the last training run (`ml_pipeline/out/model/cv_report.json`): cross-validated QWK grouped by participant,
+  the rule baseline it has to beat, the confusion matrix, QWK per fold, and which feature groups and features the
+  model uses. If `out/model_norules` exists (trained with `--no-rule-features`), its QWK is shown for comparison.
+- Live from MySQL: ML grade vs instructors, rule vs instructors, and instructor vs instructor, on the stations
+  graded on the Grading page.
+
+Retrain after grading to update the first part. The page warns while the model is trained on synthetic data.
+
 ## API
 
 | Method | Path | What |
@@ -79,6 +91,7 @@ open a session and give each station a grade from 1 (lowest) to 4 (highest), wit
 | DELETE | `/api/grading/sessions/{id}/stations/{station}?instructor=` | Remove your grade |
 | GET | `/api/grading/stats` | Grade, instructor and fully graded session counts |
 | GET | `/api/grading/labels.csv` | All grades as labels.csv |
+| GET | `/api/model` | Training results (and ablation) plus live agreement |
 
 ## Notes
 
