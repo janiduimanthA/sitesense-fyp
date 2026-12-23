@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errorText, getPlayStatus, getSessions, startPlay, stopPlay } from '../api'
 
@@ -22,6 +22,11 @@ export default function PlayPage() {
   const [error, setError] = useState(null) // from Start/Finish; stays until the next click
   const [pollError, setPollError] = useState(null) // backend unreachable while polling
   const [finished, setFinished] = useState(null)
+  const playerRef = useRef(null)
+
+  // In hovering mode the player cancels mouse-down, so clicking the picture does not give it keyboard focus and
+  // W/A/S/D would stay in this page. Focus the stream when it loads and whenever the mouse enters it.
+  const focusPlayer = () => playerRef.current?.focus()
 
   const refresh = useCallback(
     () =>
@@ -151,7 +156,15 @@ export default function PlayPage() {
       {state === 'RUNNING' && (
         <>
           <div className="player">
-            <iframe title="SiteSense game" src={playerUrl(status.playerPort)} allow="autoplay; fullscreen" allowFullScreen />
+            <iframe
+              ref={playerRef}
+              title="SiteSense game"
+              src={playerUrl(status.playerPort)}
+              allow="autoplay; fullscreen"
+              allowFullScreen
+              onLoad={focusPlayer}
+              onMouseEnter={focusPlayer}
+            />
           </div>
           <p className="muted">
             Click the picture to start. Move the mouse over the picture to look around, and click the menu buttons
