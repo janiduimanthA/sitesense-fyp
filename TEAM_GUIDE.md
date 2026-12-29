@@ -304,7 +304,7 @@ Use `-Participant=AUTOTEST` for scripted runs: the website's grading list hides 
 
 ## 10. Known issues and what's next
 
-- **Station A's hazard type is wrong.** The miter saw shows sparks, but Station A is set to *Falling object / Head strike*, so choosing *Sparks / Eye injury* there is marked "misclassified". Fix in the editor: select Station A → **HazardEvidence** component → set **True Type** = Sparks or hot metal and **True Consequence** = Eye injury (or Burn), then save the level.
+- **Sessions recorded before 29 December 2026 have the wrong answer for the miter saw.** Both stations were set to *Falling object / Head strike* although the saw throws sparks. They are now *Sparks or hot metal / Eye injury*. The rule results saved with older sessions are not corrected, so don't use those sessions as real data.
 - **The ML model is a demo** until it is trained on real instructor grades (section 8).
 - **Moving into the main SiteSense project** as a plugin is planned, not started.
 - The website has no automated tests for its pages yet (the QWK calculation and the Python pipeline do have tests).
