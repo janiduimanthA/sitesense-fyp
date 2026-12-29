@@ -2,7 +2,6 @@ package lk.sitesense.backend.web;
 
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
 import java.time.Instant;
@@ -35,8 +34,7 @@ public final class GradingDtos {
                                List<BlindFlag> flagsWithoutStation) {
     }
 
-    public record GradeRequest(@NotBlank @Size(max = 64) String instructorId,
-                               @Min(1) @Max(4) int grade,
+    public record GradeRequest(@Min(1) @Max(4) int grade,
                                @Size(max = 1000) String notes) {
     }
 

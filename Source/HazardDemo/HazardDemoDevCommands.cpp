@@ -370,7 +370,7 @@ namespace HazardDemoDevCommands
                 {
                     AimAt(W, Centre);
                 }
-                T->RaiseTablet();
+                T->SetTabletRaised(true);
                 T->BeginHold();
                 Run->NextTime += Run->Interval;
                 --Run->Remaining;
@@ -412,8 +412,8 @@ namespace HazardDemoDevCommands
         const FString Verb = Args.Num() > 0 ? Args[0].ToLower() : FString(TEXT("status"));
         auto IntArg = [&Args](int32 Index, int32 Default) { return Args.IsValidIndex(Index) ? FCString::Atoi(*Args[Index]) : Default; };
 
-        if (Verb == TEXT("raise"))         { Tablet->RaiseTablet(); }
-        else if (Verb == TEXT("lower"))    { Tablet->LowerTablet(); }
+        if (Verb == TEXT("raise"))         { Tablet->SetTabletRaised(true); }
+        else if (Verb == TEXT("lower"))    { Tablet->SetTabletRaised(false); }
         else if (Verb == TEXT("zoom"))     { Tablet->StepZoom(IntArg(1, 1)); }
         else if (Verb == TEXT("hold"))     { Tablet->BeginHold(); }
         else if (Verb == TEXT("release"))  { Tablet->EndHold(); }

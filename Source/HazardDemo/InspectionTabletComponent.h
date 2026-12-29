@@ -41,6 +41,10 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tablet")
     TArray<float> ZoomLevels = { 2.f, 4.f };
 
+    /** Click the tablet button to raise and again to lower. Off: the tablet is up only while the button is held. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tablet")
+    bool bToggleTablet = true;
+
     /** Walking speed multiplier while the tablet is up. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Tablet", meta = (ClampMin = "0.05", ClampMax = "1"))
     float RaisedWalkSpeedScale = 0.4f;
@@ -53,11 +57,17 @@ public:
 
     // ---- Actions (bind these to input) ----
 
+    /** Tablet button pressed: raises the tablet or, with bToggleTablet, lowers it when it is already up. */
     UFUNCTION(BlueprintCallable, Category = "Tablet")
     void RaiseTablet();
 
+    /** Tablet button released: lowers the tablet, unless bToggleTablet keeps it up until the next press. */
     UFUNCTION(BlueprintCallable, Category = "Tablet")
     void LowerTablet();
+
+    /** Puts the tablet up or down whatever the button mode (session reset, dev commands). */
+    UFUNCTION(BlueprintCallable, Category = "Tablet")
+    void SetTabletRaised(bool bUp);
 
     /** +1 zooms in a level, -1 zooms out. Only while the tablet is up. */
     UFUNCTION(BlueprintCallable, Category = "Tablet")
@@ -210,6 +220,9 @@ private:
     double ViewportAspect() const;
 
     bool bRaised = false;
+
+    void Raise();
+    void Lower();
     int32 ZoomIndex = 0;
     float BaseFov = 90.f;
     float BaseWalkSpeed = 0.f;

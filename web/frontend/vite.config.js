@@ -7,7 +7,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      '/api': 'http://localhost:8080',
+      // xfwd tells the backend the visitor's address: the first account and game uploads are only accepted from this PC.
+      '/api': { target: process.env.SITESENSE_API ?? 'http://localhost:8080', xfwd: true },
     },
   },
 })

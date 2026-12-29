@@ -31,6 +31,8 @@
 #include "HAL/IConsoleManager.h"
 #include "Kismet/KismetRenderingLibrary.h"
 #include "Math/RandomStream.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "Misc/DateTime.h"
 #include "UObject/UObjectGlobals.h"
 
@@ -243,6 +245,12 @@ void UPresenterComponent::UpdateLevelReady(APlayerController* PC)
 
     bLevelReady = true;
     Log(EDemoLogCategory::Session, TEXT("Presenter keys enabled (level loaded)"));
+
+    // -StudentView on the command line (used by the website's Play page) starts the session with measurement hidden.
+    if (FParse::Param(FCommandLine::Get(), TEXT("StudentView")))
+    {
+        SetStudentView(true);
+    }
 }
 
 void UPresenterComponent::RecordStart(APlayerController* PC)
@@ -439,7 +447,7 @@ bool UPresenterComponent::SubmitReport()
     }
     if (T->IsRaised())
     {
-        T->LowerTablet();
+        T->SetTabletRaised(false);
     }
     return T->SubmitReport();
 }
@@ -481,7 +489,7 @@ void UPresenterComponent::ResetSessionWithNote(const FString& Note)
     {
         if (T->IsRaised())
         {
-            T->LowerTablet();
+            T->SetTabletRaised(false);
         }
         T->ResetFlags();
     }
