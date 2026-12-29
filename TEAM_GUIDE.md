@@ -44,15 +44,16 @@ cd sitesense-fyp
 
 Git LFS is required: the `.uasset` and `.umap` files are stored in LFS.
 
-**Branches.** The new work is in three pull requests, not in `main` yet:
+**Everything is in `main`.** If you already have the repository:
 
-| Pull request | Branch | Contains |
-|---|---|---|
-| #1 | `session-export-ml-pipeline` | Session export, ML pipeline, ML grade in the game, dev commands |
-| #2 | `web-dashboard` | Everything in #1, plus the website |
-| #3 | `browser-play` | Everything in #2, plus browser play, sessions sent straight to the website, the click-to-toggle tablet, login with student and instructor roles, and this guide |
+```powershell
+git switch main
+git pull
+```
 
-To try everything now: `git switch browser-play`. Merge #1 first, then #2, then #3.
+Then build the C++ code (section 3) and restart the website's backend (section 7).
+
+For new work, make your own branch from `main` (`git switch -c my-change`) and open a pull request.
 
 ---
 
