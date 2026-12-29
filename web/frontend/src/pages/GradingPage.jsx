@@ -1,22 +1,20 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../auth'
 import { errorText, getGradingQueue, getGradingStats, LABELS_CSV_URL } from '../api'
 import { fmtDate, fmtSec } from '../format'
-import { useInstructor } from '../instructor'
 
 export default function GradingPage() {
-  const [instructor, setInstructor] = useInstructor()
+  const { user } = useAuth()
   const [queue, setQueue] = useState([])
   const [stats, setStats] = useState(null)
   const [error, setError] = useState(null)
   const [hideAutotest, setHideAutotest] = useState(true)
   const [hideDone, setHideDone] = useState(false)
 
-  const me = instructor.trim()
-
   useEffect(() => {
     let cancelled = false
-    Promise.all([getGradingQueue(me), getGradingStats()])
+    Promise.all([getGradingQueue(), getGradingStats()])
       .then(([q, st]) => {
         if (cancelled) return
         setQueue(q)
@@ -27,7 +25,7 @@ export default function GradingPage() {
     return () => {
       cancelled = true
     }
-  }, [me])
+  }, [])
 
   const shown = queue
     .filter((s) => !hideAutotest || s.participantId !== 'AUTOTEST')
@@ -47,15 +45,7 @@ export default function GradingPage() {
       </p>
 
       <div className="filters">
-        <label>
-          Your instructor ID
-          <input
-            value={instructor}
-            onChange={(e) => setInstructor(e.target.value)}
-            placeholder="e.g. INS01"
-            maxLength={64}
-          />
-        </label>
+        <span>Grading as <b>{user.username}</b></span>
         <label className="check">
           <input type="checkbox" checked={hideAutotest} onChange={(e) => setHideAutotest(e.target.checked)} />
           Hide AUTOTEST
@@ -71,7 +61,6 @@ export default function GradingPage() {
         )}
       </div>
 
-      {!me && <p className="note warn">Type your instructor ID first. Grades are saved under it.</p>}
       {error && <p className="note error">{error}</p>}
 
       {shown.length === 0 ? (
@@ -108,13 +97,9 @@ export default function GradingPage() {
                   </td>
                   <td>{s.gradedByAnyone} / {s.stationCount} stations</td>
                   <td>
-                    {me ? (
-                      <Link to={`/grading/${encodeURIComponent(s.id)}`}>
-                        {s.gradedByYou >= s.stationCount ? 'Review' : 'Grade'}
-                      </Link>
-                    ) : (
-                      <span className="muted">Grade</span>
-                    )}
+                    <Link to={`/grading/${encodeURIComponent(s.id)}`}>
+                      {s.gradedByYou >= s.stationCount ? 'Review' : 'Grade'}
+                    </Link>
                   </td>
                 </tr>
               ))}

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { deleteGrade, errorText, getGradingQueue, getGradingSession, saveGrade } from '../api'
 import { fmtDate, fmtSec, words } from '../format'
-import { useInstructor } from '../instructor'
+import { useAuth } from '../auth'
 
 function FlagList({ flags }) {
   if (!flags.length) return <p className="muted small">No flags on this station.</p>
@@ -18,7 +18,7 @@ function FlagList({ flags }) {
   )
 }
 
-function StationCard({ sessionId, station, instructor, onSaved }) {
+function StationCard({ sessionId, station, onSaved }) {
   const [grade, setGrade] = useState(station.yourGrade)
   const [notes, setNotes] = useState(station.yourNotes ?? '')
   const [state, setState] = useState(station.yourGrade ? 'saved' : 'empty')
@@ -30,7 +30,7 @@ function StationCard({ sessionId, station, instructor, onSaved }) {
     setState('saving')
     setError(null)
     try {
-      const r = await saveGrade(sessionId, station.stationId, { instructorId: instructor, grade, notes })
+      const r = await saveGrade(sessionId, station.stationId, { grade, notes })
       onSaved(station.stationId, r.grade, r.notes)
       setState('saved')
     } catch (e) {
@@ -43,7 +43,7 @@ function StationCard({ sessionId, station, instructor, onSaved }) {
     setState('saving')
     setError(null)
     try {
-      await deleteGrade(sessionId, station.stationId, instructor)
+      await deleteGrade(sessionId, station.stationId)
       setGrade(null)
       setNotes('')
       onSaved(station.stationId, null, null)
@@ -111,15 +111,13 @@ function StationCard({ sessionId, station, instructor, onSaved }) {
 export default function GradeSessionPage() {
   const { id } = useParams()
   const navigate = useNavigate()
-  const [instructor] = useInstructor()
-  const me = instructor.trim()
+  const { user } = useAuth()
   const [session, setSession] = useState(null)
   const [error, setError] = useState(null)
 
   useEffect(() => {
-    if (!me) return
-    getGradingSession(id, me).then(setSession).catch((e) => setError(errorText(e)))
-  }, [id, me])
+    getGradingSession(id).then(setSession).catch((e) => setError(errorText(e)))
+  }, [id])
 
   function onSaved(stationId, grade, notes) {
     setSession((s) => ({
@@ -130,7 +128,7 @@ export default function GradeSessionPage() {
 
   async function nextSession() {
     try {
-      const queue = await getGradingQueue(me)
+      const queue = await getGradingQueue()
       const next = queue.find((s) => s.id !== id && s.participantId !== 'AUTOTEST' && s.gradedByYou < s.stationCount)
       navigate(next ? `/grading/${encodeURIComponent(next.id)}` : '/grading')
     } catch (e) {
@@ -138,7 +136,6 @@ export default function GradeSessionPage() {
     }
   }
 
-  if (!me) return <p className="note warn">Set your instructor ID on the <Link to="/grading">grading page</Link> first.</p>
   if (error && !session) return <p className="note error">{error}</p>
   if (!session) return <p className="muted">Loading...</p>
 
@@ -148,7 +145,7 @@ export default function GradeSessionPage() {
       <p><Link to="/grading">&larr; Grading list</Link></p>
       <div className="page-head">
         <h1>Grade session {session.id}</h1>
-        <span className="muted">Grading as <b>{me}</b></span>
+        <span className="muted">Grading as <b>{user.username}</b></span>
       </div>
       {error && <p className="note error">{error}</p>}
 
@@ -170,7 +167,7 @@ export default function GradeSessionPage() {
 
       <div className="station-grid">
         {session.stations.map((st) => (
-          <StationCard key={`${session.id}-${st.stationId}`} sessionId={session.id} station={st} instructor={me} onSaved={onSaved} />
+          <StationCard key={`${session.id}-${st.stationId}`} sessionId={session.id} station={st} onSaved={onSaved} />
         ))}
       </div>
 

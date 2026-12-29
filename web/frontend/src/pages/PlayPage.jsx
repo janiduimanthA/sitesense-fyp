@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { useAuth } from '../auth'
 import { errorText, getPlayStatus, getSessions, startPlay, stopPlay } from '../api'
 
 const ID = /^[A-Za-z0-9_-]{1,32}$/
@@ -15,6 +16,8 @@ function playerUrl(port) {
 }
 
 export default function PlayPage() {
+  const { user } = useAuth()
+  const instructor = user.role === 'INSTRUCTOR'
   const [status, setStatus] = useState(null)
   const [participant, setParticipant] = useState('')
   const [room, setRoom] = useState('')
@@ -53,14 +56,15 @@ export default function PlayPage() {
 
   const start = async (e) => {
     e.preventDefault()
-    if (!ID.test(participant.trim()) || (room.trim() && !ID.test(room.trim()))) {
+    const who = instructor ? participant.trim() : user.username
+    if (!ID.test(who) || (room.trim() && !ID.test(room.trim()))) {
       setError('IDs may use letters, digits, - and _ only (up to 32 characters), e.g. P01.')
       return
     }
     setBusy(true)
     setFinished(null)
     try {
-      setStatus(await startPlay(participant.trim(), room.trim()))
+      setStatus(await startPlay(who, room.trim()))
       setError(null)
     } catch (err) {
       setError(errorText(err))
@@ -75,7 +79,7 @@ export default function PlayPage() {
     setError(null)
     try {
       const result = await stopPlay()
-      const list = who ? await getSessions({ participant: who }) : []
+      const list = instructor && who ? await getSessions({ participant: who }) : []
       setFinished({ who, result, latest: list[0] ?? null })
       await refresh()
     } catch (err) {
@@ -86,7 +90,8 @@ export default function PlayPage() {
   }
 
   const state = status?.state ?? 'IDLE'
-  const active = state !== 'IDLE'
+  const taken = state !== 'IDLE' && !status.yours // someone else's game: a student may not watch or stop it
+  const active = state !== 'IDLE' && !taken
 
   return (
     <section>
@@ -109,17 +114,24 @@ export default function PlayPage() {
         <p className="note warn">Browser play is not set up on this PC: {status.reason}</p>
       )}
 
-      {!active && (
+      {taken && (
+        <p className="note warn">Someone else is playing now. Only one student can play at a time; you can start when they have finished.</p>
+      )}
+
+      {!active && !taken && (
         <>
           <p className="muted">
-            The game runs on the PC that runs the backend and streams into this page. One student at a time. It
-            starts in student view (no measurement shown).
+            {instructor
+              ? 'The game runs on the PC that runs the backend and streams into this page. One student at a time. It starts in student view (no measurement shown).'
+              : `Inspect the site and report the hazards you find. Your session is saved as ${user.username}.`}
           </p>
           <form className="filters" onSubmit={start}>
-            <label>
-              Participant ID
-              <input value={participant} onChange={(e) => setParticipant(e.target.value)} placeholder="P01" required />
-            </label>
+            {instructor && (
+              <label>
+                Participant ID
+                <input value={participant} onChange={(e) => setParticipant(e.target.value)} placeholder="P01" required />
+              </label>
+            )}
             <label>
               Room (optional)
               <input value={room} onChange={(e) => setRoom(e.target.value)} placeholder="Lab1" />
@@ -131,7 +143,8 @@ export default function PlayPage() {
         </>
       )}
 
-      {finished && (
+      {finished && !instructor && <p className="note ok">Your session is saved. Thank you!</p>}
+      {finished && instructor && (
         <p className="note ok">
           Game closed for {finished.who}.{' '}
           {finished.latest ? (
@@ -149,11 +162,11 @@ export default function PlayPage() {
         </p>
       )}
 
-      {state === 'STARTING' && (
+      {active && state === 'STARTING' && (
         <p className="note warn">Loading the game… this takes about a minute. The picture appears here when it is ready.</p>
       )}
 
-      {state === 'RUNNING' && (
+      {active && state === 'RUNNING' && (
         <>
           <div className="player">
             <iframe
@@ -168,7 +181,7 @@ export default function PlayPage() {
           </div>
           <p className="muted">
             Click the picture to start. Move the mouse over the picture to look around, and click the menu buttons
-            directly. When the student has submitted the report (Enter), press Finish.
+            directly. When the report is submitted (Enter) and the ML grade appears, press Finish and save.
           </p>
         </>
       )}

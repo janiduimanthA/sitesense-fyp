@@ -59,6 +59,8 @@ public class PlayService {
     public PlayService(SiteSenseProperties props, SessionImportService importer,
                        @Value("${server.port:8080}") int serverPort) {
         this.serverPort = serverPort;
+        // Per port, so a second backend (tests) leaves this one's game alone.
+        this.gamePidFile = Path.of(System.getProperty("java.io.tmpdir"), "sitesense-play-game-" + serverPort + ".pid");
         this.cfg = props.play();
         this.importer = importer;
         closeLeftoverGame();
@@ -68,13 +70,13 @@ public class PlayService {
      * The PID of the game we started, kept in a file so a later backend can close it. When the backend is stopped
      * hard (no @PreDestroy), its game keeps running and keeps streaming; the player then shows that old game.
      */
-    private static final Path GAME_PID_FILE = Path.of(System.getProperty("java.io.tmpdir"), "sitesense-play-game.pid");
+    private final Path gamePidFile;
 
     /** Closes a game left running by an earlier backend, if the PID file still points at an Unreal process. */
     private void closeLeftoverGame() {
         try {
-            if (!Files.exists(GAME_PID_FILE)) return;
-            long pid = Long.parseLong(Files.readString(GAME_PID_FILE).trim());
+            if (!Files.exists(gamePidFile)) return;
+            long pid = Long.parseLong(Files.readString(gamePidFile).trim());
             ProcessHandle.of(pid)
                     .filter(ProcessHandle::isAlive)
                     .filter(h -> h.info().command().map(c -> c.toLowerCase().endsWith("unrealeditor.exe")).orElse(false))
@@ -84,7 +86,7 @@ public class PlayService {
                         h.destroyForcibly();
                         h.onExit().completeOnTimeout(h, 10, java.util.concurrent.TimeUnit.SECONDS).join();
                     });
-            Files.deleteIfExists(GAME_PID_FILE);
+            Files.deleteIfExists(gamePidFile);
         } catch (IOException | NumberFormatException e) {
             log.warn("Could not check for a leftover game: {}", e.toString());
         }
@@ -92,7 +94,7 @@ public class PlayService {
 
     private void rememberGame(Process p) {
         try {
-            Files.writeString(GAME_PID_FILE, Long.toString(p.pid()));
+            Files.writeString(gamePidFile, Long.toString(p.pid()));
         } catch (IOException e) {
             log.warn("Could not save the game's PID: {}", e.toString());
         }
@@ -100,7 +102,7 @@ public class PlayService {
 
     private void forgetGame() {
         try {
-            Files.deleteIfExists(GAME_PID_FILE);
+            Files.deleteIfExists(gamePidFile);
         } catch (IOException ignored) {
             // nothing to clean up
         }
@@ -159,8 +161,14 @@ public class PlayService {
         return status();
     }
 
-    /** Closes the game and imports whatever session it saved. */
-    public synchronized SessionImportService.ImportResult stop() {
+    /**
+     * Closes the game and imports whatever session it saved. With onlyFor set, a game running for anyone else is
+     * left alone (BusyException).
+     */
+    public synchronized SessionImportService.ImportResult stop(String onlyFor) {
+        if (gameAlive() && onlyFor != null && !onlyFor.equalsIgnoreCase(participantId)) {
+            throw new BusyException("The running game is not yours.");
+        }
         if (gameAlive()) {
             log.info("Stopping browser play for {}", participantId);
             kill(game);

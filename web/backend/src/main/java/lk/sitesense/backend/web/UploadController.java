@@ -13,7 +13,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 
-/** The game posts each session here when it is started with -Backend=. */
+/** The game posts each session here when it is started with -Backend=. No login, but only from this PC (SecurityConfig). */
 @RestController
 @RequestMapping("/api/sessions")
 public class UploadController {

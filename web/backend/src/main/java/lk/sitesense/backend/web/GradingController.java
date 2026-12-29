@@ -13,6 +13,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
@@ -22,7 +23,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 
-/** Instructor grading: a blind view of submitted sessions, saving grades, and labels.csv for the ML pipeline. */
+/** Instructor grading, under the username of the login: a blind view of submitted sessions, saving grades, and labels.csv for the ML pipeline. */
 @RestController
 @RequestMapping("/api/grading")
 public class GradingController {
@@ -42,10 +43,10 @@ public class GradingController {
     /** Submitted sessions to grade, newest first, with how many stations this instructor (and anyone) has graded. */
     @GetMapping("/sessions")
     @Transactional(readOnly = true)
-    public List<QueueItem> queue(@RequestParam(defaultValue = "") String instructor) {
+    public List<QueueItem> queue(Authentication user) {
         Map<String, List<InstructorGrade>> bySession = grades.findAll().stream()
                 .collect(Collectors.groupingBy(g -> g.getSession().getId()));
-        String me = instructor.trim();
+        String me = user.getName();
         return sessions.findAll(Sort.by(Sort.Direction.DESC, "startedUtc")).stream()
                 .filter(SessionRecord::isSubmitted)
                 .map(s -> {
@@ -61,9 +62,9 @@ public class GradingController {
     /** One session without any verdicts or grades, plus this instructor's own grades. */
     @GetMapping("/sessions/{id}")
     @Transactional(readOnly = true)
-    public BlindSession session(@PathVariable String id, @RequestParam(defaultValue = "") String instructor) {
+    public BlindSession session(@PathVariable String id, Authentication user) {
         SessionRecord s = find(id);
-        String me = instructor.trim();
+        String me = user.getName();
         List<InstructorGrade> gs = grades.findBySession_Id(id);
 
         Map<String, List<BlindFlag>> flagsByStation = new HashMap<>();
@@ -96,12 +97,12 @@ public class GradingController {
     @PutMapping("/sessions/{id}/stations/{stationId}")
     @Transactional
     public GradeResponse saveGrade(@PathVariable String id, @PathVariable String stationId,
-                                   @Valid @RequestBody GradeRequest body) {
+                                   @Valid @RequestBody GradeRequest body, Authentication user) {
         SessionRecord s = find(id);
         if (s.getStations().stream().noneMatch(st -> st.getStationId().equals(stationId))) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Session " + id + " has no station " + stationId);
         }
-        String instructor = body.instructorId().trim();
+        String instructor = user.getName();
         InstructorGrade g = grades.findBySession_IdAndStationIdAndInstructorId(id, stationId, instructor)
                 .orElseGet(() -> new InstructorGrade(s, stationId, instructor));
         g.setGrade(body.grade());
@@ -116,8 +117,8 @@ public class GradingController {
     @DeleteMapping("/sessions/{id}/stations/{stationId}")
     @Transactional
     public ResponseEntity<Void> deleteGrade(@PathVariable String id, @PathVariable String stationId,
-                                            @RequestParam String instructor) {
-        grades.findBySession_IdAndStationIdAndInstructorId(id, stationId, instructor.trim()).ifPresent(grades::delete);
+                                            Authentication user) {
+        grades.findBySession_IdAndStationIdAndInstructorId(id, stationId, user.getName()).ifPresent(grades::delete);
         return ResponseEntity.noContent().build();
     }
 

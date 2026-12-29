@@ -50,7 +50,7 @@ Git LFS is required: the `.uasset` and `.umap` files are stored in LFS.
 |---|---|---|
 | #1 | `session-export-ml-pipeline` | Session export, ML pipeline, ML grade in the game, dev commands |
 | #2 | `web-dashboard` | Everything in #1, plus the website |
-| #3 | `browser-play` | Everything in #2, plus browser play, sessions sent straight to the website, the click-to-toggle tablet and this guide |
+| #3 | `browser-play` | Everything in #2, plus browser play, sessions sent straight to the website, the click-to-toggle tablet, login with student and instructor roles, and this guide |
 
 To try everything now: `git switch browser-play`. Merge #1 first, then #2, then #3.
 
@@ -244,13 +244,25 @@ Open **http://localhost:5173**.
 
 > **Don't use VS Code's ▷ Run button on `BackendApplication.java`.** It runs the file without Maven and fails with `SpringApplication cannot be resolved`. Use `mvnw.cmd spring-boot:run`, or open the `web\backend` folder itself in VS Code with the Extension Pack for Java installed.
 
+### Log in
+
+The first time, the website asks you to **create the first instructor account** (choose your own username, e.g. `INS01`, and password). After that, instructors add the others on the **Accounts** page.
+
+| Role | Sees |
+|---|---|
+| **Student** | Only the Play page. The username is the participant ID (e.g. `P01`), so sessions are saved under it automatically |
+| **Instructor** | All pages |
+
+After pulling this version, restart the backend so it gets the login part.
+
 ### The pages
 
 | Page | What you do there |
 |---|---|
 | **Sessions** | Click **Import sessions** to read new game sessions into MySQL (safe to click again). See each session's rule grade and ML grade. Open one to see every station, the flags and the ML grade probabilities. **Import and ML-grade missing** also runs the model on sessions without an ML grade |
-| **Grading** | For instructors. Type your instructor ID (e.g. `INS01`), open a session, give each station a grade 1–4 and save. The rule result and ML grade are **hidden here on purpose**, so instructors grade on their own judgement and the model doesn't just learn the rules back. **Download labels.csv** gives all grades in the format `train` needs |
-| **Play** | Play the game inside the browser: type a participant ID, press **Start the game**, wait about a minute, click the picture. After the student submits (Enter), press **Finish and save** and open the new session. Needs a one-time setup: `powershell -ExecutionPolicy Bypass -File web\setup-pixelstreaming.ps1`. It lags on this PC (no NVIDIA card), so use the normal game window for real data |
+| **Grading** | For instructors. Open a session, give each station a grade 1–4 and save. Grades are saved under your username. The rule result and ML grade are **hidden here on purpose**, so instructors grade on their own judgement and the model doesn't just learn the rules back. **Download labels.csv** gives all grades in the format `train` needs |
+| **Play** | Play the game inside the browser: press **Start the game**, wait about a minute, click the picture. After the student submits (Enter), press **Finish and save**. Instructors type a participant ID first and get a link to the new session. Needs a one-time setup: `powershell -ExecutionPolicy Bypass -File web\setup-pixelstreaming.ps1`. It lags on this PC (no NVIDIA card), so use the normal game window for real data |
+| **Accounts** | Create and delete student and instructor logins, set a new password |
 | **Model** | How good the model is: QWK from the last training, the rule baseline it has to beat, the comparison without rule features, which kinds of data it relies on. The bottom part compares ML vs instructors, rule vs instructors and instructor vs instructor, using the grades saved on the Grading page |
 
 Setup details and the REST API list: [`web/README.md`](web/README.md).
@@ -260,7 +272,7 @@ Setup details and the REST API list: [`web/README.md`](web/README.md).
 ## 8. Collecting real data (the plan)
 
 1. **Agree on a grading rubric** with the instructors: what a 1, 2, 3 and 4 mean for one station. Nobody has written one yet.
-2. **Run sessions with participant IDs**: `-Participant=P01`, `P02`, ... (section 3). Aim for many participants; the model is tested on participants it has never seen.
+2. **Run sessions with participant IDs**: `-Participant=P01`, `P02`, ... (section 3), or give each student a login with that ID. Aim for many participants; the model is tested on participants it has never seen.
 3. **Import** them on the website's Sessions page (not needed for sessions started with `-Backend=` or from the Play page).
 4. **Instructors grade** on the Grading page. Have two instructors grade some of the same sessions: the Model page then shows how much they agree. The model can't be expected to beat that.
 5. **Download labels.csv** and **train** (section 5).

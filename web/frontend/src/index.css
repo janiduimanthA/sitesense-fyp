@@ -115,3 +115,13 @@ table.confusion td.diag { font-weight: 700; outline: 2px solid rgba(26, 127, 55,
 /* Play page: the streamed game, 16:9 */
 .player { width: 100%; max-width: 1280px; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; }
 .player iframe { width: 100%; height: 100%; border: 0; display: block; }
+
+/* Login and accounts */
+.topbar { flex-wrap: wrap; }
+.topbar .who { color: #9ca3af; }
+button.link { padding: 0; border: 0; background: none; color: #cbd5e1; }
+button.link:hover { text-decoration: underline; }
+.login { max-width: 26rem; margin: 2rem auto; padding: 1.5rem; }
+.login label { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 0.9rem; font-size: 0.9rem; }
+.login input, .inline-form input { font: inherit; padding: 0.45rem 0.6rem; border: 1px solid var(--line); border-radius: 6px; }
+.inline-form { display: flex; flex-wrap: wrap; gap: 0.5rem; }
