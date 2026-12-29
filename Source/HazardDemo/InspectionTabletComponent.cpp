@@ -198,11 +198,35 @@ void UInspectionTabletComponent::ApplyZoom()
 
 void UInspectionTabletComponent::RaiseTablet()
 {
-    if (bRaised)
+    SetTabletRaised(!(bToggleTablet && bRaised));
+}
+
+void UInspectionTabletComponent::LowerTablet()
+{
+    if (!bToggleTablet)
+    {
+        SetTabletRaised(false);
+    }
+}
+
+void UInspectionTabletComponent::SetTabletRaised(bool bUp)
+{
+    if (bUp == bRaised)
     {
         return;
     }
+    if (bUp)
+    {
+        Raise();
+    }
+    else
+    {
+        Lower();
+    }
+}
 
+void UInspectionTabletComponent::Raise()
+{
     bRaised = true;
     ZoomIndex = 0;
     ApplyZoom();
@@ -220,13 +244,8 @@ void UInspectionTabletComponent::RaiseTablet()
     OnTabletRaised.Broadcast(true);
 }
 
-void UInspectionTabletComponent::LowerTablet()
+void UInspectionTabletComponent::Lower()
 {
-    if (!bRaised)
-    {
-        return;
-    }
-
     if (bHolding)
     {
         bHolding = false;
@@ -307,7 +326,7 @@ void UInspectionTabletComponent::BeginHold()
 {
     if (!bRaised)
     {
-        Refuse(TEXT("raise the tablet first (hold right mouse)"));
+        Refuse(TEXT("raise the tablet first (right mouse)"));
         return;
     }
     if (bSubmitted)

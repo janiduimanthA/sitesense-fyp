@@ -447,7 +447,7 @@ bool UPresenterComponent::SubmitReport()
     }
     if (T->IsRaised())
     {
-        T->LowerTablet();
+        T->SetTabletRaised(false);
     }
     return T->SubmitReport();
 }
@@ -489,7 +489,7 @@ void UPresenterComponent::ResetSessionWithNote(const FString& Note)
     {
         if (T->IsRaised())
         {
-            T->LowerTablet();
+            T->SetTabletRaised(false);
         }
         T->ResetFlags();
     }
