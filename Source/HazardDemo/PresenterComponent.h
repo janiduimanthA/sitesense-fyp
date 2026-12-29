@@ -274,6 +274,9 @@ private:
     void SetSamplingPaused(FName Reason, bool bPaused);
     void ResumeAfterReset();
 
+    /** Closes the result panel and the classify menu, as their own buttons do, so they don't outlive the session. */
+    void CloseReportPanels();
+
     TArray<AActor*> GatherSpots() const;
     int32 SpotNumberOf(const AActor* StationActor, const TArray<AActor*>& Spots) const;
     void LogStations();

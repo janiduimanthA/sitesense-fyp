@@ -485,6 +485,7 @@ void UPresenterComponent::ResetSessionWithNote(const FString& Note)
     HideRescore();
     bHasRescore = false;
     SetSamplingPaused(TEXT("Reset"), true);
+    CloseReportPanels();
     if (T)
     {
         if (T->IsRaised())
@@ -549,6 +550,33 @@ void UPresenterComponent::ResetSessionWithNote(const FString& Note)
     SetStatus(FString::Printf(TEXT("Session %d started.%s"), SessionNumber,
         SavedLog.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" Previous log saved to %s"), *SavedLog)));
     OnSessionReset.Broadcast();
+}
+
+void UPresenterComponent::CloseReportPanels()
+{
+    // Both are Blueprint widgets that the player's Blueprint opens, so find them by class name.
+    TArray<UUserWidget*> Widgets;
+    UWidgetBlueprintLibrary::GetAllWidgetsOfClass(this, Widgets, UUserWidget::StaticClass(), /*TopLevelOnly=*/ true);
+    bool bClosed = false;
+    for (UUserWidget* Widget : Widgets)
+    {
+        const FString ClassName = Widget->GetClass()->GetName();
+        if (ClassName.StartsWith(TEXT("WBP_Summary_C")) || ClassName.StartsWith(TEXT("WBP_Classify_C")))
+        {
+            Widget->RemoveFromParent();
+            bClosed = true;
+        }
+    }
+
+    // Left active, this pause would keep the whole next session from being recorded.
+    SetSamplingPaused(TEXT("Summary"), false);
+
+    APlayerController* PC = GetPC();
+    if (bClosed && PC && !bSettingsOpen)
+    {
+        UWidgetBlueprintLibrary::SetInputMode_GameOnly(PC);
+        PC->SetShowMouseCursor(false);
+    }
 }
 
 void UPresenterComponent::ResumeAfterReset()
