@@ -12,6 +12,8 @@
 //                              Component.Fn calls it on one of the pawn's components (step 7)
 //   Hazard.Aim ...             turn the view to a station, a point or a yaw/pitch, in place of the mouse (step 6)
 //   Hazard.AutoCapture ...     capture at a fixed interval and classify each at once (step 6: pattern check)
+//   Hazard.After Sec Command   run a console command later, so one -ExecCmds line can script a whole session
+//   Hazard.MoveTo Id Metres    put the player that far in front of a station, facing it, in place of walking
 // Compiled out of shipping builds. Delete this file to remove them; nothing else depends on it.
 
 #include "CoreMinimal.h"
@@ -612,6 +614,90 @@ namespace HazardDemoDevCommands
         TEXT("Hazard.TraceTest"),
         TEXT("Traces every station from the player camera, or from X Y Z if given, and logs visible share and distance. Usage: Hazard.TraceTest [X Y Z]"),
         FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&TraceTest));
+
+    /**
+     * Hazard.After Seconds Command [Args...]
+     * Runs Command in the play world after Seconds of real time. -ExecCmds runs every command at once on the first
+     * frame, so this is what lets a launch line script a session: aim, capture, submit, evaluate, export, quit.
+     */
+    static void After(const TArray<FString>& Args, UWorld* GivenWorld)
+    {
+        if (Args.Num() < 2)
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.After: usage Hazard.After Seconds Command [Args...]"));
+            return;
+        }
+
+        const float Delay = FMath::Max(0.f, FCString::Atof(*Args[0]));
+        FString Command;
+        for (int32 Index = 1; Index < Args.Num(); ++Index)
+        {
+            Command += (Index > 1 ? TEXT(" ") : TEXT("")) + Args[Index];
+        }
+
+        FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([Command](float) -> bool
+        {
+            UWorld* World = FindPlayWorld(nullptr);
+            UE_LOG(LogHazardDemo, Display, TEXT("Hazard.After: running \"%s\""), *Command);
+            // Through the player controller when there is one, as typed in the console: viewport commands
+            // such as HighResShot only work that way.
+            APlayerController* PlayerController = World ? World->GetFirstPlayerController() : nullptr;
+            if (PlayerController)
+            {
+                PlayerController->ConsoleCommand(Command, /*bWriteToLog=*/ true);
+            }
+            else if (GEngine)
+            {
+                GEngine->Exec(World, *Command);
+            }
+            return false; // once
+        }), Delay);
+
+        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.After: \"%s\" in %.1f s"), *Command, Delay);
+    }
+
+    /**
+     * Hazard.MoveTo StationId Metres
+     * Teleports the player to Metres from the station's centre (horizontally, on the side the player is on now,
+     * at the player's own height) and turns the view onto it: stands in for walking up to a station.
+     */
+    static void MoveTo(const TArray<FString>& Args, UWorld* GivenWorld)
+    {
+        UWorld* World = FindPlayWorld(GivenWorld);
+        APawn* Pawn = FindPawn(World);
+        FVector Centre;
+        if (!Pawn || Args.Num() < 2 || !StationCentre(World, Args[0], Centre))
+        {
+            UE_LOG(LogHazardDemo, Warning, TEXT("Hazard.MoveTo: usage Hazard.MoveTo StationId Metres, while playing"));
+            return;
+        }
+
+        const double DistanceCm = FMath::Max(0.5, FCString::Atod(*Args[1])) * 100.0;
+        FVector Away = Pawn->GetActorLocation() - Centre;
+        Away.Z = 0.0;
+        if (!Away.Normalize())
+        {
+            Away = FVector::ForwardVector;
+        }
+
+        FVector Destination = Centre + Away * DistanceCm;
+        Destination.Z = Pawn->GetActorLocation().Z;
+        Pawn->TeleportTo(Destination, Pawn->GetActorRotation());
+        AimAt(World, Centre);
+
+        UE_LOG(LogHazardDemo, Display, TEXT("Hazard.MoveTo: %.1f m from station %s at %s"),
+            FVector::Dist2D(Pawn->GetActorLocation(), Centre) / 100.0, *Args[0], *Pawn->GetActorLocation().ToCompactString());
+    }
+
+    static FAutoConsoleCommandWithWorldAndArgs MoveToCommand(
+        TEXT("Hazard.MoveTo"),
+        TEXT("Puts the player Metres in front of a station, facing it: Hazard.MoveTo StationId Metres"),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&MoveTo));
+
+    static FAutoConsoleCommandWithWorldAndArgs AfterCommand(
+        TEXT("Hazard.After"),
+        TEXT("Runs a console command after a delay: Hazard.After Seconds Command [Args...]"),
+        FConsoleCommandWithWorldAndArgsDelegate::CreateStatic(&After));
 
     static FAutoConsoleCommandWithWorld FlipVariantsCommand(
         TEXT("Hazard.FlipVariants"),

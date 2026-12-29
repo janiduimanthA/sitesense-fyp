@@ -28,6 +28,8 @@ class UDemoSettingsSubsystem;
 class UObservationComponent;
 class UInspectionTabletComponent;
 class UScoringComponent;
+class USessionExportComponent;
+class UMLGraderComponent;
 class USettingsPanelWidget;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnPresenterSessionReset);
@@ -192,6 +194,9 @@ public:
     UFUNCTION(BlueprintCallable, Category = "Presenter")
     void ResetSession() { ResetSessionWithNote(FString()); }
 
+    /** As ResetSession; Note says what asked for it (e.g. "F5 key") and appears in "Session N started (Note)". */
+    void ResetSessionWithNote(const FString& Note);
+
     /**
      * Redraws which stations are hazardous (keeping how many are) and/or moves stations between the StationSpot
      * targets, then resets. Seed < 0 picks a new seed. Returns the seed used; it is logged, and passing it again
@@ -250,13 +255,24 @@ private:
 
     void RemoveEngineDebugKeys(APlayerController* PC);
     void PollKeys(APlayerController* PC);
+
+    /** The presenter's own keys (settings, views, practice, reset, shuffle, submit). */
+    TArray<FKey> GetPresenterKeys() const;
+
+    /**
+     * Key guard. Keys pressed while the level loads are queued and all arrive on the first frame after the load stall,
+     * where they would fire as fresh presses (a stray F5 reset the session at startup). So presenter keys are ignored
+     * until one full frame after the level has loaded: the map-loaded signal is PostLoadMapWithWorld, or, if that was
+     * missed (e.g. in PIE), the first tick. The tick that sees it discards its presses, and polling starts on the next.
+     */
+    void HandlePostLoadMap(UWorld* LoadedWorld);
+    void UpdateLevelReady(APlayerController* PC);
     void RecordStart(APlayerController* PC);
     void ReturnPlayerToStart();
 
     /** Pauses or resumes sampling for a named reason; through the tablet when there is one, so a hold is cancelled too. */
     void SetSamplingPaused(FName Reason, bool bPaused);
     void ResumeAfterReset();
-    void ResetSessionWithNote(const FString& Note);
 
     TArray<AActor*> GatherSpots() const;
     int32 SpotNumberOf(const AActor* StationActor, const TArray<AActor*>& Spots) const;
@@ -288,6 +304,8 @@ private:
     TWeakObjectPtr<UObservationComponent> Observation;
     TWeakObjectPtr<UInspectionTabletComponent> Tablet;
     TWeakObjectPtr<UScoringComponent> Scoring;
+    TWeakObjectPtr<USessionExportComponent> Exporter;
+    TWeakObjectPtr<UMLGraderComponent> MLGrader;
     TWeakObjectPtr<UCameraComponent> PlayerCamera;
 
     bool bSettingsOpen = false;
@@ -296,6 +314,14 @@ private:
     bool bHasRescore = false;
     bool bKeysCleaned = false;
     bool bHasStart = false;
+
+    /** Presenter keys are polled only once this is true; see UpdateLevelReady. */
+    bool bLevelReady = false;
+
+    /** The level has finished loading (PostLoadMapWithWorld fired, or the first tick ran). */
+    bool bLevelLoaded = false;
+
+    FDelegateHandle PostLoadMapHandle;
     bool bPivotValid = false;
 
     FRescoreComparison RescoreResult;

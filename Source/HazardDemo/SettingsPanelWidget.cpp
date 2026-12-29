@@ -486,7 +486,7 @@ void USettingsPanelWidget::HandleResetSession()
 {
     if (UPresenterComponent* P = Presenter.Get())
     {
-        P->ResetSession();
+        P->ResetSessionWithNote(TEXT("settings panel"));
     }
 }
 

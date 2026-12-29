@@ -3,6 +3,7 @@
 #include "ScoringComponent.h"
 #include "DemoSettingsSubsystem.h"
 #include "DetectionEvaluator.h"
+#include "MLGraderComponent.h"
 #include "HazardEvidenceComponent.h"
 #include "InspectionTabletComponent.h"
 #include "ObservationComponent.h"
@@ -286,7 +287,21 @@ FText UScoringComponent::GetStationsText() const
 FText UScoringComponent::GetMeasuresText() const
 {
     const FEvaluationResult* R = GetLatestResult();
-    return R ? FText::FromString(FDetectionEvaluator::FormatMeasures(*R)) : FText::GetEmpty();
+    if (!R)
+    {
+        return FText::GetEmpty();
+    }
+
+    FString Out = FDetectionEvaluator::FormatMeasures(*R);
+    // The ML grade, when one was asked for, goes under the rule grade.
+    const UMLGraderComponent* Grader = GetOwner() ? GetOwner()->FindComponentByClass<UMLGraderComponent>() : nullptr;
+    const FString MLLine = Grader ? Grader->GetStatusLine() : FString();
+    if (!MLLine.IsEmpty())
+    {
+        Out.TrimEndInline();
+        Out += TEXT("\n") + MLLine;
+    }
+    return FText::FromString(Out);
 }
 
 FText UScoringComponent::GetPatternText() const
