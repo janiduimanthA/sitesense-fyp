@@ -7,11 +7,12 @@ import lk.sitesense.backend.repository.SessionRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
@@ -19,6 +20,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 
 /**
@@ -30,16 +32,21 @@ import java.util.stream.Stream;
 public class SessionImportService {
 
     private static final Logger log = LoggerFactory.getLogger(SessionImportService.class);
-    private static final int SUPPORTED_SCHEMA = 1;
+    static final int SUPPORTED_SCHEMA = 1;
 
     private final SessionRepository sessions;
     private final MlGradeService mlGrades;
     private final Path sessionsDir;
+    private final TransactionTemplate tx;
+    /** One import at a time: an upload and "Import sessions" may reach the same session together. Held until the commit. */
+    private final ReentrantLock lock = new ReentrantLock();
     private final JsonMapper json = JsonMapper.builder().build();
 
-    public SessionImportService(SessionRepository sessions, MlGradeService mlGrades, SiteSenseProperties props) {
+    public SessionImportService(SessionRepository sessions, MlGradeService mlGrades, SiteSenseProperties props,
+                                TransactionTemplate tx) {
         this.sessions = sessions;
         this.mlGrades = mlGrades;
+        this.tx = tx;
         this.sessionsDir = Path.of(props.sessionsDir()).toAbsolutePath().normalize();
     }
 
@@ -47,8 +54,16 @@ public class SessionImportService {
     }
 
     /** Imports every session folder. With gradeMissing, also runs the Python grader for sessions that have no ml_grade.json. */
-    @Transactional
     public ImportResult importAll(boolean gradeMissing) {
+        lock.lock();
+        try {
+            return tx.execute(status -> readAll(gradeMissing));
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private ImportResult readAll(boolean gradeMissing) {
         int imported = 0, updated = 0, skipped = 0, graded = 0;
         List<String> errors = new ArrayList<>();
         if (!Files.isDirectory(sessionsDir)) {
@@ -75,7 +90,7 @@ public class SessionImportService {
                         graded++;
                     }
                 }
-                boolean existed = importFolder(folder);
+                boolean existed = readFolder(folder);
                 if (existed) updated++; else imported++;
             } catch (Exception e) {
                 log.warn("Import of {} failed", folder, e);
@@ -86,8 +101,24 @@ public class SessionImportService {
     }
 
     /** Imports one folder; returns true if the session was already in the database. */
-    @Transactional
     public boolean importFolder(Path folder) throws IOException {
+        lock.lock();
+        try {
+            return Boolean.TRUE.equals(tx.execute(status -> {
+                try {
+                    return readFolder(folder);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+            }));
+        } catch (UncheckedIOException e) {
+            throw e.getCause();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private boolean readFolder(Path folder) throws IOException {
         JsonNode meta = json.readTree(folder.resolve("session.json").toFile());
         int schema = meta.path("SchemaVersion").asInt(-1);
         if (schema != SUPPORTED_SCHEMA) {

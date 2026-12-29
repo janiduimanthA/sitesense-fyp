@@ -3,6 +3,7 @@ package lk.sitesense.backend.service;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.io.IOException;
@@ -42,6 +43,7 @@ public class PlayService {
 
     private final SiteSenseProperties.Play cfg;
     private final SessionImportService importer;
+    private final int serverPort;
     // HTTP/1.1: the streaming server answers Java's default HTTP/2 upgrade request with 400.
     private final HttpClient http = HttpClient.newBuilder()
             .version(HttpClient.Version.HTTP_1_1)
@@ -54,7 +56,9 @@ public class PlayService {
     private String roomId;
     private Instant startedAt;
 
-    public PlayService(SiteSenseProperties props, SessionImportService importer) {
+    public PlayService(SiteSenseProperties props, SessionImportService importer,
+                       @Value("${server.port:8080}") int serverPort) {
+        this.serverPort = serverPort;
         this.cfg = props.play();
         this.importer = importer;
         closeLeftoverGame();
@@ -139,6 +143,7 @@ public class PlayService {
                 "-PixelStreamingEncoderCodec=" + cfg.codec(),
                 "-PixelStreamingWebRTCFps=" + cfg.fps(),
                 "-StudentView",
+                "-Backend=http://127.0.0.1:" + serverPort, // the game sends its sessions here and gets the ML grade back
                 "-Participant=" + participant));
         if (room != null && !room.isBlank()) cmd.add("-Room=" + room);
 

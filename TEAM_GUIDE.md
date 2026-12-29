@@ -44,14 +44,15 @@ cd sitesense-fyp
 
 Git LFS is required: the `.uasset` and `.umap` files are stored in LFS.
 
-**Branches.** The new work is in two pull requests, not in `main` yet:
+**Branches.** The new work is in three pull requests, not in `main` yet:
 
 | Pull request | Branch | Contains |
 |---|---|---|
 | #1 | `session-export-ml-pipeline` | Session export, ML pipeline, ML grade in the game, dev commands |
-| #2 | `web-dashboard` | Everything in #1, plus the website and this guide |
+| #2 | `web-dashboard` | Everything in #1, plus the website |
+| #3 | `browser-play` | Everything in #2, plus browser play, sessions sent straight to the website, the click-to-toggle tablet and this guide |
 
-To try everything now: `git switch web-dashboard`. Merge #1 first, then #2.
+To try everything now: `git switch browser-play`. Merge #1 first, then #2, then #3.
 
 ---
 
@@ -90,6 +91,7 @@ From the repository root, in **cmd**:
 
 - `-Participant=` is the student's ID (P01, P02, ...). **Always set it.** Sessions without one are not used for training.
 - `-Room=` is the room name, saved with the session.
+- `-Backend=http://127.0.0.1:8080` (optional) sends the session to the website when the student submits, so you don't have to click **Import sessions**. The backend must be running.
 - You can also just press Play in the editor. The session is still saved, but without a participant ID.
 
 ### Controls
@@ -99,8 +101,8 @@ From the repository root, in **cmd**:
 | Action | How |
 |---|---|
 | Move / look | W A S D / mouse |
-| Raise the inspection tablet | **Hold right mouse** (the tablet only stays up while you hold it) |
-| Take a photo (flag a hazard) | While holding right mouse, **hold left mouse for about half a second** with the station in the middle of the screen |
+| Raise the inspection tablet | **Click right mouse** (click again to put it down) |
+| Take a photo (flag a hazard) | With the tablet up, **hold left mouse for about half a second** with the station in the middle of the screen |
 | Zoom the tablet (2x / 4x) | Mouse wheel while the tablet is up |
 | Choose the hazard type and consequence | In the menu that opens after the photo |
 
@@ -193,6 +195,8 @@ ML grade (model)  4 of 4   (expected 4.0; A 4, B 4)   DEMO MODEL: trained on syn
 
 It needs `ml_pipeline\.venv` and a model in `ml_pipeline\out\model` (section 5). Without them the line says **unavailable** and the game works as before.
 
+With `-Backend=` (section 3) or on the website's Play page, the backend works out the grade instead. If it can't be reached, the game uses the local Python.
+
 ---
 
 ## 7. The website (`web/`)
@@ -257,7 +261,7 @@ Setup details and the REST API list: [`web/README.md`](web/README.md).
 
 1. **Agree on a grading rubric** with the instructors: what a 1, 2, 3 and 4 mean for one station. Nobody has written one yet.
 2. **Run sessions with participant IDs**: `-Participant=P01`, `P02`, ... (section 3). Aim for many participants; the model is tested on participants it has never seen.
-3. **Import** them on the website's Sessions page.
+3. **Import** them on the website's Sessions page (not needed for sessions started with `-Backend=` or from the Play page).
 4. **Instructors grade** on the Grading page. Have two instructors grade some of the same sessions: the Model page then shows how much they agree. The model can't be expected to beat that.
 5. **Download labels.csv** and **train** (section 5).
 6. Check the **Model** page. The model is only useful if its QWK is clearly above the rule baseline.
@@ -288,7 +292,6 @@ Use `-Participant=AUTOTEST` for scripted runs: the website's grading list hides 
 ## 10. Known issues and what's next
 
 - **Station A's hazard type is wrong.** The miter saw shows sparks, but Station A is set to *Falling object / Head strike*, so choosing *Sparks / Eye injury* there is marked "misclassified". Fix in the editor: select Station A → **HazardEvidence** component → set **True Type** = Sparks or hot metal and **True Consequence** = Eye injury (or Burn), then save the level.
-- **The tablet needs right mouse held down**, which is hard on a touchpad. A click-to-toggle option is planned.
 - **The ML model is a demo** until it is trained on real instructor grades (section 8).
 - **Moving into the main SiteSense project** as a plugin is planned, not started.
 - The website has no automated tests for its pages yet (the QWK calculation and the Python pipeline do have tests).

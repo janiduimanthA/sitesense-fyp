@@ -34,6 +34,7 @@ void UMLGraderComponent::BeginPlay()
         if (USessionExportComponent* E = Exporter.Get())
         {
             E->OnSessionExported.AddDynamic(this, &UMLGraderComponent::HandleSessionExported);
+            E->OnSessionUploaded.AddUObject(this, &UMLGraderComponent::HandleSessionUploaded);
         }
     }
 }
@@ -44,6 +45,7 @@ void UMLGraderComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
     if (USessionExportComponent* E = Exporter.Get())
     {
         E->OnSessionExported.RemoveDynamic(this, &UMLGraderComponent::HandleSessionExported);
+        E->OnSessionUploaded.RemoveAll(this);
     }
     Super::EndPlay(EndPlayReason);
 }
@@ -51,10 +53,48 @@ void UMLGraderComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 void UMLGraderComponent::HandleSessionExported(const FString& Reason, const FString& Folder)
 {
     // Only a submitted report is shown in the result panel; reset and end-of-play exports are for the dataset.
-    if (Reason == TEXT("submit"))
+    if (Reason != TEXT("submit"))
     {
-        RequestGrade(Folder);
+        return;
     }
+    const USessionExportComponent* E = Exporter.Get();
+    if (bEnabled && E && E->IsUploadEnabled())
+    {
+        StopProcess();
+        ResetGrade();
+        AwaitedSessionId = E->GetSessionId();
+        AwaitedFolder = Folder;
+        SetState(EMLGradeState::Working);
+        return;
+    }
+    RequestGrade(Folder);
+}
+
+void UMLGraderComponent::HandleSessionUploaded(const FString& SessionId, const FString& Reason, bool bOk, const FString& Response)
+{
+    if (Reason != TEXT("submit") || AwaitedSessionId.IsEmpty() || SessionId != AwaitedSessionId)
+    {
+        return; // reset or resubmitted meanwhile
+    }
+    AwaitedSessionId.Reset();
+
+    TSharedPtr<FJsonObject> Json;
+    if (!bOk || !FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Response), Json) || !Json.IsValid())
+    {
+        Log(TEXT("ML grade: no answer from the backend, grading on this PC instead"));
+        RequestGrade(AwaitedFolder);
+        return;
+    }
+
+    const TSharedPtr<FJsonObject>* Grade = nullptr;
+    if (Json->TryGetObjectField(TEXT("mlGrade"), Grade))
+    {
+        ApplyResult(**Grade);
+        return;
+    }
+    FString Why;
+    Json->TryGetStringField(TEXT("mlReason"), Why);
+    SetState(EMLGradeState::Unavailable, Why.IsEmpty() ? FString(TEXT("the backend has no grade")) : Why.Left(160));
 }
 
 // ---------------------------------------------------------------------------
@@ -83,10 +123,7 @@ FString UMLGraderComponent::ResolveModelDir() const
 void UMLGraderComponent::RequestGrade(const FString& SessionFolder)
 {
     StopProcess();
-    SessionGrade = 0;
-    SessionExpected = 0.f;
-    StationGrades.Reset();
-    bModelSynthetic = false;
+    ResetGrade();
 
     if (!bEnabled)
     {
@@ -177,20 +214,25 @@ bool UMLGraderComponent::ReadResult(const FString& Path)
         SetState(EMLGradeState::Failed, TEXT("ml_grade.json is not valid JSON"));
         return true;
     }
+    ApplyResult(*Json);
+    return true;
+}
 
+void UMLGraderComponent::ApplyResult(const FJsonObject& Json)
+{
     FString Error;
-    if (Json->TryGetStringField(TEXT("Error"), Error))
+    if (Json.TryGetStringField(TEXT("Error"), Error))
     {
         SetState(EMLGradeState::Failed, Error.Left(160));
-        return true;
+        return;
     }
 
-    SessionGrade = static_cast<int32>(Json->GetNumberField(TEXT("SessionGrade")));
-    SessionExpected = static_cast<float>(Json->GetNumberField(TEXT("SessionExpected")));
-    Json->TryGetBoolField(TEXT("ModelSynthetic"), bModelSynthetic);
+    SessionGrade = static_cast<int32>(Json.GetNumberField(TEXT("SessionGrade")));
+    SessionExpected = static_cast<float>(Json.GetNumberField(TEXT("SessionExpected")));
+    Json.TryGetBoolField(TEXT("ModelSynthetic"), bModelSynthetic);
 
     const TArray<TSharedPtr<FJsonValue>>* Stations = nullptr;
-    if (Json->TryGetArrayField(TEXT("Stations"), Stations))
+    if (Json.TryGetArrayField(TEXT("Stations"), Stations))
     {
         for (const TSharedPtr<FJsonValue>& Value : *Stations)
         {
@@ -208,20 +250,25 @@ bool UMLGraderComponent::ReadResult(const FString& Path)
     if (SessionGrade < 1 || SessionGrade > 4)
     {
         SetState(EMLGradeState::Failed, TEXT("ml_grade.json has no session grade"));
-        return true;
+        return;
     }
 
     SetState(EMLGradeState::Ready);
-    return true;
+}
+
+void UMLGraderComponent::ResetGrade()
+{
+    AwaitedSessionId.Reset();
+    SessionGrade = 0;
+    SessionExpected = 0.f;
+    StationGrades.Reset();
+    bModelSynthetic = false;
 }
 
 void UMLGraderComponent::Clear()
 {
     StopProcess();
-    SessionGrade = 0;
-    SessionExpected = 0.f;
-    StationGrades.Reset();
-    bModelSynthetic = false;
+    ResetGrade();
     StatusDetail.Reset();
     if (State != EMLGradeState::None)
     {

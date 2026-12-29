@@ -16,6 +16,9 @@
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/FileManager.h"
+#include "HttpModule.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
 #include "HAL/IConsoleManager.h"
 #include "JsonObjectConverter.h"
 #include "Misc/App.h"
@@ -96,6 +99,11 @@ void USessionExportComponent::BeginPlay()
     {
         RoomId = Value;
     }
+    if (FParse::Value(FCommandLine::Get(), TEXT("Backend="), Value))
+    {
+        BackendUrl = Value;
+    }
+    BackendUrl.RemoveFromEnd(TEXT("/"));
 
     if (AActor* Owner = GetOwner())
     {
@@ -277,20 +285,87 @@ FString USessionExportComponent::ExportSession(const FString& Reason, bool bEven
     IFileManager::Get().MakeDirectory(*Folder, /*Tree=*/ true);
 
     // session.json last: its presence marks a complete export.
-    const bool bSaved = SaveUtf8(BuildSamplesCsv(), Folder / TEXT("samples.csv"))
-        && SaveUtf8(BuildEventsCsv(), Folder / TEXT("events.csv"))
-        && SaveUtf8(BuildSessionJson(Reason), Folder / TEXT("session.json"));
+    const FString SamplesCsv = BuildSamplesCsv();
+    const FString EventsCsv = BuildEventsCsv();
+    const FString SessionJson = BuildSessionJson(Reason);
+    const bool bSaved = SaveUtf8(SamplesCsv, Folder / TEXT("samples.csv"))
+        && SaveUtf8(EventsCsv, Folder / TEXT("events.csv"))
+        && SaveUtf8(SessionJson, Folder / TEXT("session.json"));
 
     const FString FullPath = FPaths::ConvertRelativePathToFull(Folder);
     if (!bSaved)
     {
         UE_LOG(LogHazardDemo, Warning, TEXT("Session export (%s) failed writing to %s"), *Reason, *FullPath);
-        return FString();
+        if (!IsUploadEnabled())
+        {
+            return FString();
+        }
+    }
+    else
+    {
+        UE_LOG(LogHazardDemo, Display, TEXT("Session %s exported (%s) to %s"), *SessionId, *Reason, *FullPath);
     }
 
-    UE_LOG(LogHazardDemo, Display, TEXT("Session %s exported (%s) to %s"), *SessionId, *Reason, *FullPath);
+    if (IsUploadEnabled())
+    {
+        UploadSession(Reason, SessionJson, SamplesCsv, EventsCsv);
+    }
     OnSessionExported.Broadcast(Reason, FullPath);
     return FullPath;
+}
+
+void USessionExportComponent::UploadSession(const FString& Reason, const FString& SessionJson, const FString& SamplesCsv, const FString& EventsCsv)
+{
+    const FString Boundary = TEXT("----SiteSense") + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+    TArray<uint8> Body;
+    Body.Reserve(SessionJson.Len() + SamplesCsv.Len() + EventsCsv.Len() + 1024);
+    const auto Append = [&Body](const FString& Text)
+    {
+        const FTCHARToUTF8 Utf8(*Text, Text.Len());
+        Body.Append(reinterpret_cast<const uint8*>(Utf8.Get()), Utf8.Length());
+    };
+    const auto AppendFile = [&](const TCHAR* Name, const TCHAR* FileName, const FString& Content)
+    {
+        Append(FString::Printf(TEXT("--%s\r\nContent-Disposition: form-data; name=\"%s\"; filename=\"%s\"\r\nContent-Type: application/octet-stream\r\n\r\n"),
+            *Boundary, Name, FileName));
+        Append(Content);
+        Append(TEXT("\r\n"));
+    };
+    AppendFile(TEXT("session"), TEXT("session.json"), SessionJson);
+    AppendFile(TEXT("samples"), TEXT("samples.csv"), SamplesCsv);
+    AppendFile(TEXT("events"), TEXT("events.csv"), EventsCsv);
+    Append(FString::Printf(TEXT("--%s--\r\n"), *Boundary));
+
+    const FHttpRequestRef Request = FHttpModule::Get().CreateRequest();
+    Request->SetVerb(TEXT("POST"));
+    Request->SetURL(BackendUrl + TEXT("/api/sessions/upload"));
+    Request->SetHeader(TEXT("Content-Type"), TEXT("multipart/form-data; boundary=") + Boundary);
+    Request->SetHeader(TEXT("X-SiteSense-Client"), TEXT("game"));
+    Request->SetTimeout(UploadTimeoutSec);
+    Request->SetActivityTimeout(UploadTimeoutSec); // no bytes arrive while the backend grades
+    Request->SetContent(MoveTemp(Body));
+
+    // The session may have been reset, or play ended, by the time the answer comes: carry its id along.
+    Request->OnProcessRequestComplete().BindLambda(
+        [WeakThis = TWeakObjectPtr<USessionExportComponent>(this), Id = SessionId, Reason](FHttpRequestPtr, FHttpResponsePtr Response, bool bConnected)
+        {
+            const int32 Code = bConnected && Response.IsValid() ? Response->GetResponseCode() : 0;
+            const bool bOk = Code == 200;
+            if (bOk)
+            {
+                UE_LOG(LogHazardDemo, Display, TEXT("Session %s sent to the backend (%s)"), *Id, *Reason);
+            }
+            else
+            {
+                UE_LOG(LogHazardDemo, Warning, TEXT("Session %s was not accepted by the backend (%s): %s. Use Import sessions on the website to add it from Saved."),
+                    *Id, *Reason, Code == 0 ? TEXT("no answer") : *FString::Printf(TEXT("HTTP %d"), Code));
+            }
+            if (USessionExportComponent* Self = WeakThis.Get())
+            {
+                Self->OnSessionUploaded.Broadcast(Id, Reason, bOk, bOk ? Response->GetContentAsString() : FString());
+            }
+        });
+    Request->ProcessRequest();
 }
 
 FString USessionExportComponent::BuildSamplesCsv() const

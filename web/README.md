@@ -75,6 +75,16 @@ open a session and give each station a grade from 1 (lowest) to 4 (highest), wit
 
 Retrain after grading to update the first part. The page warns while the model is trained on synthetic data.
 
+## Sessions sent by the game
+
+Started with `-Backend=http://127.0.0.1:8080`, the game posts each session to the backend when the student submits,
+when the session is reset and when the game is closed normally. The backend stores the files, runs the ML grader after
+a submit, imports the session and answers with the ML grade, which the game shows in its result panel. No
+**Import sessions** click is needed. The Play page passes this option itself.
+
+The game still writes its files to `Saved/HazardDemo/Sessions`. If the backend can't be reached, the game grades with
+the local Python as before, and **Import sessions** adds the session later. Without `-Backend=` nothing is sent.
+
 ## Browser play
 
 **Play** lets a student play the game inside the website. The game runs on the PC that runs the backend, off-screen,
@@ -94,9 +104,9 @@ How it works:
 
 1. Type a participant ID (letters, digits, `-`, `_`) and press **Start the game**. The backend starts the streaming
    server (`node`, ports 8090 and 8888) if it isn't running, then the game with `-RenderOffScreen -StudentView`.
-2. After about a minute the picture appears. Click it to start, click again to control the camera, Esc frees the mouse.
+2. After about a minute the picture appears. Move the mouse over it to look around, and click menu buttons directly.
    Keys such as Tab, F1-F12 and Enter go to the game, not the browser.
-3. When the student has submitted (Enter), press **Finish and save**. The game closes, the sessions are imported and
+3. When the student has submitted (Enter) and the ML grade is shown, press **Finish and save**. The game closes, the sessions are imported and
    the page links to the new session.
 
 The streaming server keeps running until the backend stops. Settings are under `sitesense.play.*` in
@@ -115,6 +125,7 @@ Other PCs on the same network can play too: open the site from this PC's IP addr
 | GET | `/api/sessions/{id}` | One session: grades, stations, flags |
 | POST | `/api/import?gradeMissing=false` | Read the session exports into MySQL (safe to repeat) |
 | POST | `/api/sessions/{id}/ml-grade` | Run the ML grader for one session now |
+| POST | `/api/sessions/upload` | From the game: `session`, `samples`, `events` files (multipart, needs the `X-SiteSense-Client` header). Answers with the ML grade |
 | GET | `/api/filters` | Participants and rooms, for the filters |
 | GET | `/api/status` | Session count and whether ML grading is available |
 | GET | `/api/grading/sessions?instructor=` | Submitted sessions with grading progress (no verdicts) |

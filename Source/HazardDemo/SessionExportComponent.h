@@ -8,6 +8,8 @@
 // session.json is written last, so a folder without it is an incomplete export.
 // Exports happen on submit, on session reset (before anything is cleared) and when play ends.
 // Each export of the same session overwrites its folder, so the last one holds the most data.
+// With -Backend=<url> (or BackendUrl) each export is also posted to the website's backend, which stores it, grades a
+// submitted one and answers with the ML grade. The files above are still written, as a backup.
 // The schema is documented in Docs/SessionExport_Schema.md; bump SchemaVersion when it changes.
 
 #pragma once
@@ -78,6 +80,9 @@ struct FExportedStation
 /** A session's files were written. Reason as recorded in session.json; Folder is the full path. */
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnSessionExported, const FString&, Reason, const FString&, Folder);
 
+/** The backend answered an upload, or could not be reached (bOk false). Response is its JSON. */
+DECLARE_MULTICAST_DELEGATE_FourParams(FOnSessionUploaded, const FString& /*SessionId*/, const FString& /*Reason*/, bool /*bOk*/, const FString& /*Response*/);
+
 UCLASS(ClassGroup = (HazardDemo), meta = (BlueprintSpawnableComponent))
 class HAZARDDEMO_API USessionExportComponent : public UActorComponent
 {
@@ -107,6 +112,14 @@ public:
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export")
     bool bExportOnEndPlay = true;
 
+    /** Website backend to send sessions to, e.g. http://127.0.0.1:8080. Empty: files only. Also -Backend=<url>. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export")
+    FString BackendUrl;
+
+    /** Longest wait for the backend, which grades a submitted session before it answers. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export", meta = (ClampMin = "5"))
+    float UploadTimeoutSec = 75.f;
+
     /** Sub-folder of Saved/HazardDemo that holds one folder per session. */
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Export")
     FString FolderName = TEXT("Sessions");
@@ -129,6 +142,11 @@ public:
     UFUNCTION(BlueprintPure, Category = "Export")
     FString GetSessionFolder() const;
 
+    UFUNCTION(BlueprintPure, Category = "Export")
+    bool IsUploadEnabled() const { return !BackendUrl.IsEmpty(); }
+
+    FOnSessionUploaded OnSessionUploaded;
+
     /** After every successful export (the ML grader listens for "submit"). */
     UPROPERTY(BlueprintAssignable, Category = "Export")
     FOnSessionExported OnSessionExported;
@@ -149,6 +167,9 @@ private:
 
     /** Adds any station not yet in the snapshot. Never overwrites, so a shuffle before the reset export can't rewrite history. */
     void SnapshotNewStations();
+
+    /** Posts the three files as multipart/form-data. The answer arrives through OnSessionUploaded. */
+    void UploadSession(const FString& Reason, const FString& SessionJson, const FString& SamplesCsv, const FString& EventsCsv);
 
     bool HasContent() const;
     FString BuildSessionJson(const FString& Reason) const;

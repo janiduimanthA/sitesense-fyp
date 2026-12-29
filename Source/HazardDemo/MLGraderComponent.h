@@ -7,6 +7,9 @@
 // and polls until the process ends (about 2 s), then reads ml_grade.json. The game never waits on it.
 // The panel's "ML grade (model)" line reads "working", then the grade, or why there is none (no Python, no model, error).
 //
+// When sessions are sent to the website's backend (-Backend=), the backend grades them instead and its answer is shown.
+// If it can't be reached, the grade falls back to the local Python above.
+//
 // Needs ml_pipeline/.venv and a trained model in ml_pipeline/out/model (see ml_pipeline/README.md).
 // Without them it says so and does nothing else. The presenter adds this component when the pawn has none.
 
@@ -19,6 +22,7 @@
 
 class USessionExportComponent;
 class UScoringComponent;
+class FJsonObject;
 
 UENUM(BlueprintType)
 enum class EMLGradeState : uint8
@@ -119,6 +123,12 @@ private:
     UFUNCTION()
     void HandleSessionExported(const FString& Reason, const FString& Folder);
 
+    /** The backend's answer to the submit upload: its grade, or why it has none. */
+    void HandleSessionUploaded(const FString& SessionId, const FString& Reason, bool bOk, const FString& Response);
+
+    void ResetGrade();
+    void ApplyResult(const FJsonObject& Json);
+
     FString ResolvePipelineDir() const;
     FString ResolvePython() const;
     FString ResolveModelDir() const;
@@ -140,6 +150,10 @@ private:
     float SessionExpected = 0.f;
     TArray<FMLStationGrade> StationGrades;
     bool bModelSynthetic = false;
+
+    /** Session the backend is grading, and its local folder for the fallback. Empty when not waiting. */
+    FString AwaitedSessionId;
+    FString AwaitedFolder;
 
     FProcHandle Process;
     FString ResultPath;
